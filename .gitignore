@@ -1,0 +1,11 @@
+node_modules
+dist
+target
+src-tauri/gen
+# built by scripts/release.ps1
+src-tauri/rbw
+src-tauri/agent
+src-tauri/passkeys
+# design notes and screenshots
+.impeccable
+PRODUCT.md

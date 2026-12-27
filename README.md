@@ -1,0 +1,146 @@
+# Vault Desktop
+
+A replacement desktop interface for Bitwarden. Each account opens with one of two engines: `rbw`, which is fast and can make every change below; or `bw`, Bitwarden's own tool, which is read-only here. The demo uses synthetic data and resets when it restarts.
+
+Not affiliated with Bitwarden. It is young software made for its owner: keep the official app installed, and try it on something unimportant first.
+
+## Install
+
+On Windows 11, with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add biker2000on https://github.com/biker2000on/scoop-bucket
+scoop install biker2000on/vault-desktop
+```
+
+- Update with `scoop update vault-desktop`. Quit the app from its tray icon first, and close programs that use `vault-agent.exe`, such as Claude Code: Scoop can't replace files in use.
+- Vault data and settings are in `%APPDATA%` and `%LOCALAPPDATA%`, so updates keep them.
+- Answering Windows passkey prompts needs developer mode in Windows Settings. Turn that feature off in the app before uninstalling.
+- The read-only `bw` engine is optional and needs `scoop install bitwarden-cli`.
+
+## Run from source
+
+```powershell
+git clone https://github.com/biker2000on/rbw ../rbw-windows   # the engine
+pnpm install
+pwsh scripts/release.ps1       # once: builds rbw and the two helper programs into src-tauri, and zips a release
+pnpm tauri dev                 # native window
+pnpm dev                       # same UI at http://127.0.0.1:1420
+pnpm tauri build --no-bundle   # src-tauri/target/release/vault-desktop.exe
+```
+
+## Check
+
+```powershell
+pnpm test                              # folder, search and one-time code logic
+node tests/walk.cjs <playwright path>  # demo flows; needs `pnpm dev` running
+cargo test                             # in src-tauri: engine, against a stand-in client
+pnpm tauri build --debug --no-bundle; node tests/live.cjs <playwright path>  # real-vault flows in the .exe, stand-in client
+node tests/live-rbw.cjs <playwright path>  # same .exe with the real rbw, against ../rbw-windows/tests/server.cjs
+node tests/live-edit.cjs <playwright path>  # same, with two accounts: editing, sharing, moving between vaults, collections
+node tests/live-sync.cjs <playwright path>  # same, with two accounts: folder sync between vaults
+node tests/live-passkeys.cjs <playwright path>  # Windows passkey requests, with a client that plays Windows; build ../passkey-helper with `cargo build --bins --examples` first
+node tests/native.cjs <playwright path>  # release .exe: copying and window buttons
+```
+
+## Where things are
+
+| Path | What |
+| --- | --- |
+| `src/lib/places.ts` | Flat Bitwarden names to a tree, and rename and move plans |
+| `src/lib/search.ts` | Query syntax, matching, ranking |
+| `src/lib/store.svelte.ts` | App state and every action |
+| `src/lib/demo.ts` | The synthetic vaults |
+| `src/components/` | Interface |
+| `src/lib/live.ts` | The window's side of the Rust commands |
+| `src-tauri/src/engine/` | `Backend` trait with the `bw` and `rbw` adapters |
+| `src/lib/changes.ts` | Turns a change on screen into saved changes, and into undo |
+| `src-tauri/rbw/` | Our Windows build of rbw. Rebuild it in `../rbw-windows` and copy both `.exe` files here |
+| `passkey-helper/` | Small program that answers Windows' passkey prompts and asks the app. Rebuild with `cargo build --release`, then copy `vault-passkeys.exe`, `AppxManifest.xml` and `logo.png` to `src-tauri/passkeys/` |
+| `src-tauri/src/passkeys.rs` | Finds the passkey, asks the window when a person has to choose, and signs |
+| `src-tauri/src/package.rs` | Registers the helper's package with Windows |
+| `src-tauri/src/pairs.rs` | Folder sync between two vaults: what to do (`plan`), doing it, checking it |
+| `src/lib/generate.ts`, `words.ts` | Passwords, passphrases and usernames. The word list is the EFF's long list (CC BY 3.0 US) |
+| `src-tauri/src/tray.rs` | Tray icon, and closing to the tray |
+| `src-tauri/src/vault.rs` | Holds decrypted items and masks hidden values before the window sees them |
+| `src-tauri/src/clipboard.rs` | Keeps copies out of Win+V history and clears them later if unchanged |
+| `tests/fake-bw.cjs` | Stand-in for the CLI with synthetic data |
+| `scripts/release.ps1` | Builds and zips a release. The Scoop manifests are in [scoop-bucket](https://github.com/biker2000on/scoop-bucket) |
+
+## Search
+
+Words match name, username, website, location and notes. Filters: `in:home/network`, `type:card`, `user:`, `url:`, `vault:`, `has:code`, `is:shared`, `is:favorite`. Quote values with spaces. Passwords, card numbers, authenticator keys and hidden fields are never searched.
+
+## How real vaults work
+
+- With `rbw`, each account is its own profile (`%APPDATA%` and `%LOCALAPPDATA%\rbw-vault-desktop-<id>`) with a background agent holding the keys. The password goes in through standard input. Locking or quitting the app stops the agent. Closing the window only hides it in the tray (a setting), so vaults stay open until they lock when idle; if the app crashes, the agent locks itself within 10 minutes.
+- Changes show at once, are saved, and the vault is then read again. If saving fails they are put back. Folder renames change every name or none.
+- Editing sends only what changed. Rust compares the draft with the real values, so hidden ones the window never saw stay as they are, and everything else in the item (passkeys, files, website settings) is sent back untouched. A save is refused if the item changed elsewhere since it was opened. Old passwords go to the item's history.
+- Moving to another vault or organization copies the items inside Rust, reads the copies back, compares them, and only then moves the originals to the trash. Attached files can't be copied, so those items can only be copied with the original kept.
+- No undo: editing, sharing with an organization, deleting a collection, deleting forever.
+- A new collection inside another opens to the same people. One at the top level opens only to you. A collection can't be deleted while items would be left in none.
+- With `bw`, the app runs its own copy of one exact `bw` version, checked by SHA-256. It copies it from `scoop install bitwarden-cli`. To update, change `VERSION` and `SHA256` in `engine/bw.rs`. Scoop's copy is not run directly: its `bw-data` folder would override the per-account folders and mix accounts together.
+- Each account has its own folder under `%LOCALAPPDATA%\local.vaultdesktop.prototype\vaults\accounts`. It holds only what `bw` stores, which is encrypted.
+- The master password goes to `bw` in the child's environment, never its arguments, and is not kept.
+- Decrypted items live in Rust memory. The window gets a marker instead of each hidden value and asks for one at a time. Copying never sends the value to the window. Notes and visible fields are sent in full.
+- Locking drops the items and the session at once, and beats an unlock that is still running.
+- Reads run in parallel on temporary copies of the encrypted data file, offline.
+
+## Folder sync
+
+Right-click a folder or collection and choose **Sync with another vault**. Settings, Folder sync lists the pairs.
+
+- Runs while both vaults are open with `rbw`: after unlocking, after every change or sync, and every 10 minutes.
+- Bitwarden limits how fast items can be saved. rbw waits as long as it is told and carries on, so large folders take a while.
+- Two-way, subfolders included. A subfolder renamed on one side is made on the other and its items move there. The old, empty one stays.
+- Both vaults are read again before anything is copied or trashed.
+- The first run links items that are already identical, then ones with the same name and username. The rest is copied.
+- Changed on one side: the other is updated. Changed on both: the newer one wins. Replaced passwords and hidden fields go to that item's history, but other replaced values are gone.
+- Trashed on one side: the copy goes to the trash, unless it was edited since. Five or more at once, or an item that is gone without having been in the trash, waits for a person.
+- Moved out of the folder on one side: both copies stay and stop syncing until it is moved back.
+- Not copied: attached files, favorite marks, older passwords already in the history of an updated item. Items that ask for the master password again, hide their password or are view-only are skipped.
+- A missing folder is an error, never a reason to delete.
+- `folder-sync.json` holds ids, dates and hashed subfolder names. It belongs to this computer, so syncing the same pair from two computers at the same moment could make doubles.
+
+## Agent access
+Agents use keys and logins without being given one. `agent-cli` (`vault-agent.exe`) only passes requests over a named pipe; the app (`src-tauri/src/agents.rs` and `agents/`) does everything that needs the secret.
+
+- `find`: names, usernames, websites and field names, only from folders the person shared, or single items shared by themselves.
+- `request`: the app sends one web request. Redirects are not followed. Approval is per website.
+- `connect`: a bridge from stdin to an MCP server on the web, for servers with sessions (2025) and without (2026-07-28).
+- `run`: starts a program with the key in its environment, for MCP servers that are local programs. Approval is for the exact file, arguments, folder and variables. It uses the app's environment, not the agent's, and ends with the agent.
+- `login`: fills in a login page in a separate Chrome or Edge profile per item, only on the item's own websites, then gives the agent the browser's CDP address.
+- `names`, `import`, `switch` (`agents/keys.rs`): move keys out of `.env` files and MCP settings. The app reads the file; the agent gets names and references. Saved keys are read back and compared, a repeat makes no doubles, and items are never overwritten. `switch` rewrites only the chosen servers, leaves the rest of the file byte for byte, and keeps the old file in `agent-backups` in the app's data folder. That backup holds the keys in plain text until the person has it deleted. Not covered yet: `switch` for keys inside a command's arguments, SSE servers, and servers with more than one key on the web.
+- `mcp`: the MCP server with `find_secrets`, `http_request`, `web_login`, `list_key_names`, `import_keys` and `switch_mcp_settings`.
+
+What is shared is kept in a personal note called "Vault Desktop settings" in each vault, so every computer has the same list (`agents/shared.rs`). Changes from two computers are merged. Agents never see that note, a note from an organization is ignored, and deleting it stops all sharing in that vault. Turning agents on, approvals and history stay on each computer, because approvals name programs on that computer. Accounts opened with `bw` can read the list but not change it.
+
+Approvals are once, until the vault locks, or always, and each is confirmed with Windows Hello where the PC has it. An "always" rule carries a code that takes the secret itself to work out, so editing `agents.json` can't add one, and a changed password ends it.
+
+What it does not stop:
+- A program that gets a key through `run` can do anything with it. If the agent can edit that program or script, "always" also covers its edits.
+- Blanking catches the key as it is and in common encodings, not one that was scrambled on purpose.
+- Another program running as the same Windows user could read the memory of a program that holds a key, or watch the browser during a login.
+- MCP servers that are already running keep their key when the vault locks. Stop them under Settings, Agent access.
+- The login helper can't tell a wrong password page from a signed-in page if the site shows no fields. Frames and CAPTCHAs are left to the person.
+
+Build: `cargo build --release` in `agent-cli`, then copy `vault-agent.exe` to `src-tauri/agent/`. Test: `cargo build` in `agent-cli`, a debug build of the app, then `node tests/live-agents.cjs <playwright path>`. `node tests/live-agent-sync.cjs <playwright path>` plays two computers with one account. Run at most two desktop suites at a time.
+
+## Not done yet
+
+- Items that ask for the master password again. They are listed but stay closed. The same goes for editing items whose password the organization hides.
+- Attachments, and self-hosted servers.
+- Email alias services in the generator. Each needs its own account key.
+- Agent access and the fnox provider.
+
+## Passkeys for Windows
+
+Settings, "Answer Windows passkey prompts" makes the app a passkey provider in Windows 11.
+
+- Windows only accepts a provider with a package identity, and it closes a running app that has one when a request comes in. So the identity belongs to `vault-passkeys.exe`, and the app stays a normal program. The helper starts the app through Explorer when it is closed, because its own children would share its package.
+- The package is unsigned, so Windows must be in developer mode. Registering needs no admin rights. It points at the folder the app is in: after moving the app, turn the option off and on.
+- The helper checks Windows' signature on each request and on the Windows Hello answer. It never gets a private key. The app fetches a key from rbw for one signature and wipes it.
+- Helper and app talk over a named pipe. The app only answers the helper it was shipped with.
+- While the option is on, Windows keeps the websites and usernames of the passkeys. `passkeys.json` holds only which account has which passkey id, so a prompt can ask for the right locked vault.
+- Not supported: vaults opened with `bw`, items that ask for the master password again or hide their password, keys other than ES256, and the PRF extension.
+- Test builds use another package name and accept unsigned requests from the test client. Release builds have that code compiled out.

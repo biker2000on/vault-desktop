@@ -6,6 +6,7 @@
   let { p }: { p: AgentPrompt } = $props()
   let off = $state<number[]>([]), chosen = $state(''), sent = $state(false)
   const who = $derived(p.who.charAt(0).toUpperCase() + p.who.slice(1))
+  const env = $derived(p.detail === 'fnox')
   const take = $derived(p.entries.map((_, n) => n).filter((n) => !off.includes(n)))
   /** Every open, writable place that agents may use. */
   const homes = $derived.by(() => {
@@ -29,12 +30,12 @@
     {#snippet footer()}<button class="btn" onclick={deny}>Don't save</button><button class="btn primary" disabled={sent || !home || !take.length} onclick={save}>{sent ? 'Confirm in Windows Hello…' : `Save ${s(take.length, 'key')}`}</button>{/snippet}
   </Modal>
 {:else}
-  <Modal title="Take keys for {s(p.entries.length, 'MCP server')} from your vault?" onclose={deny} width={560}>
-    <p>{who} wants to change your MCP settings so the keys are no longer in the file. A copy of the file is kept.</p>
+  <Modal title={env ? `Let fnox take ${s(p.entries.length, 'key')} from your vault?` : `Take keys for ${s(p.entries.length, 'MCP server')} from your vault?`} onclose={deny} width={560}>
+    <p>{env ? `${who} wants to list these keys in a fnox settings file. It says where each key is in your vault, not what it holds. Your .env file stays as it is.` : `${who} wants to change your MCP settings so the keys are no longer in the file. A copy of the file is kept.`}</p>
     <pre>{p.target}</pre>
     <div class="list">{#each p.entries as e}<div class="row"><span class="tx"><b class="cut">{e.name}</b>{#if e.title}<span class="mut cut">Only in {e.title}</span>{/if}</span></div>{/each}</div>
-    <p class="mut">After you restart Claude Code, Vault Desktop asks once more before each server gets its key.</p>
-    {#snippet footer()}<button class="btn" onclick={deny}>Don't change</button><button class="btn primary" disabled={sent} onclick={change}>{sent ? 'Confirm in Windows Hello…' : 'Change settings'}</button>{/snippet}
+    <p class="mut">{env ? 'Vault Desktop asks before a command gets the keys.' : 'After you restart Claude Code, Vault Desktop asks once more before each server gets its key.'}</p>
+    {#snippet footer()}<button class="btn" onclick={deny}>Don't change</button><button class="btn primary" disabled={sent} onclick={change}>{sent ? 'Confirm in Windows Hello…' : env ? 'Save settings' : 'Change settings'}</button>{/snippet}
   </Modal>
 {/if}
 <style>

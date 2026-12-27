@@ -14,7 +14,7 @@ function Build($dir, $name) { $env:CARGO_TARGET_DIR = "$Out/build-$name"; Push-L
 Build $rbwDir 'rbw'; Build "$root/agent-cli" 'agent'; Build "$root/passkey-helper" 'passkeys'
 foreach ($d in 'rbw', 'agent', 'passkeys') { New-Item -ItemType Directory -Force "$root/src-tauri/$d" | Out-Null }
 Copy-Item "$Out/build-rbw/release/rbw.exe", "$Out/build-rbw/release/rbw-agent.exe", "$rbwDir/LICENSE" "$root/src-tauri/rbw"
-Copy-Item "$Out/build-agent/release/vault-agent.exe" "$root/src-tauri/agent"
+Copy-Item "$Out/build-agent/release/vault-agent.exe", "$root/agent-cli/provider.lua" "$root/src-tauri/agent"
 Copy-Item "$Out/build-passkeys/release/vault-passkeys.exe", "$root/passkey-helper/package/*" "$root/src-tauri/passkeys"
 $env:CARGO_TARGET_DIR = "$Out/build-app"; Push-Location $root; try { pnpm tauri build --no-bundle } finally { Pop-Location }
 

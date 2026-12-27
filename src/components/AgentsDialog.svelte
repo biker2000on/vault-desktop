@@ -8,11 +8,12 @@
   async function act(f: () => Promise<unknown>) { busy = true; error = ''; try { await f() } catch (e) { error = String(e) } finally { busy = false; await store.loadAgents() } }
   const item = (k: AgentKey) => store.itemById.get(`${k.acc}:${k.item}`)?.name ?? (store.acc(k.acc)?.locked ? `Item in ${store.acc(k.acc).name} (locked)` : 'Deleted item')
   const items = (l: AgentKey[]) => [...new Set(l.map(item))].join(', ')
-  const verb = { request: 'Requests to', connect: 'MCP server', run: 'Program', login: 'Sign in to', import: 'Saved from', switch: 'MCP settings in' }
+  const verb = { request: 'Requests to', connect: 'MCP server', run: 'Program', login: 'Sign in to', import: 'Saved from', switch: 'Settings in', fnox: 'Command' }
   const first = (s: string) => s.split('\n')[0]
   const since = (at: number) => { const t = ago(at * 1000); return t === 'now' ? 'just now' : `${t} ago` }
   const outcome = (e: AgentEvent) => ({ allowed: 'You allowed it', rule: 'Already allowed', declined: 'Not allowed' })[e.how]
   const add = $derived(g ? `claude mcp add --scope user vault -- "${g.program}" mcp` : '')
+  const setup = $derived(g ? `& "${g.program}" fnox-setup` : '')
   const copy = (s: string) => { void navigator.clipboard.writeText(s); store.say('Command copied') }
 </script>
 <Modal title="Agent access" onclose={() => (store.dialog = null)} width={640}>
@@ -31,6 +32,10 @@
         <div class="cmd"><code>{add}</code><button class="btn" onclick={() => copy(add)}>Copy</button></div>
         <p class="mut">To set up another MCP server that needs a key, right-click its item and choose <b>Use as an MCP key</b>.</p>
       </section>
+      <section><h3>Connect fnox</h3>
+        <p>Run this once in PowerShell. Then right-click an item and choose <b>Copy fnox reference</b> to use it in a <code class="in">fnox.toml</code>.</p>
+        <div class="cmd"><code>{setup}</code><button class="btn" onclick={() => copy(setup)}>Copy</button></div>
+      </section>
       {#if g.live.length}<section><h3>In use now</h3>
         <ul>{#each g.live as l (l.id)}<li><span class="tx"><b class="cut">{items(l.keys)}</b><span class="mut cut" title={l.target}>{verb[l.kind]} {first(l.target)}, started by {l.who} {since(l.at)}</span></span><button class="btn" onclick={() => act(() => live.agentsStop(l.id))}>Stop</button></li>{/each}</ul>
         <p class="mut">These keep running when the vault locks.</p></section>{/if}
@@ -46,5 +51,6 @@
   section { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 16px; } h3 { font-size: 15px; }
   ul { list-style: none; padding: 0; margin: 0; } li { display: flex; align-items: center; gap: 12px; min-height: 48px; } li + li { border-top: 1px solid var(--line); } .tx { display: grid; min-width: 0; flex: 1; } li .btn { flex: none; }
   .cmd { display: flex; gap: 10px; align-items: center; background: var(--bar); border: 1px solid var(--line); border-radius: 6px; padding: 8px 8px 8px 12px; } code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+  .in { flex: none; }
   .log { max-height: 260px; overflow: auto; } .when { display: grid; justify-items: end; flex: none; font-size: 13px; padding-right: 6px; }
 </style>

@@ -22,8 +22,9 @@ ureq = { version = "3.6", features = ["platform-verifier"] }
 tungstenite = "0.30"
 windows-future = "0.3"
 base64 = "0.22"
+toml_edit = "0.25"
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
-windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Security_Credentials_UI", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Security_Credentials_UI", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # slow on purpose, and unusable without this
 [profile.dev.package.sha2]

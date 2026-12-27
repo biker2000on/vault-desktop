@@ -1,6 +1,7 @@
 // Agents using keys and logins they never see: the debug .exe, the real vault-agent and rbw, a made-up vault, and
 // stand-ins for an API, MCP servers old and new, a login page and a program that tries to give its key away.
 // Usage: node tests/live-agents.cjs [playwright module path]
+process.env.VAULT_DESKTOP_PIPE = String(process.pid) // apart from other suites
 const { chromium } = require(process.argv[2] || 'playwright')
 const { spawn, spawnSync } = require('child_process'), http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto')
 const make = require('../../rbw-windows/tests/server.cjs'), A = make(4, true, 'sam@example.com')

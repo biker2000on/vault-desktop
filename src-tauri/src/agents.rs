@@ -28,6 +28,7 @@ use windows::{
     },
 };
 
+mod fnox;
 mod keys;
 mod net;
 mod run;
@@ -100,6 +101,8 @@ pub struct Prompt {
     detail: String,
     /// It would be sent without encryption.
     open: bool,
+    /// It can only be allowed for this one time.
+    once: bool,
     accounts: Vec<String>,
     keys: Vec<Key>,
     /// What an import would save, or the servers a switch would change.
@@ -149,6 +152,8 @@ pub struct Agents {
     live: Mutex<HashMap<String, Live>>,
     /// Connections that carry what an agent types to something already running.
     tickets: Mutex<HashMap<String, Sender<Up>>>,
+    /// Keys for the fnox runs we started, by process.
+    given: Mutex<HashMap<u32, fnox::Given>>,
     log: Mutex<Vec<Event>>,
     show: Mutex<Option<Show>>,
     hwnd: Mutex<usize>,
@@ -252,6 +257,7 @@ struct Use {
     target: String,
     detail: String,
     open: bool,
+    once: bool,
     keys: Vec<Key>,
     entries: Vec<keys::Entry>,
 }
@@ -267,7 +273,7 @@ impl Call<'_> {
     }
     fn wait(&self, stage: &'static str, u: &Use, accounts: Vec<String>, raise: bool) -> Result<String> {
         let g = self.agents();
-        let p = Prompt { id: random(), stage, who: self.who.clone(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, accounts, keys: u.keys.clone(), entries: u.entries.clone() };
+        let p = Prompt { id: random(), stage, who: self.who.clone(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, once: u.once, accounts, keys: u.keys.clone(), entries: u.entries.clone() };
         *g.now.lock().unwrap() = Now { prompt: Some(p.clone()), answer: None, cancelled: false };
         g.tell_window(Some(&p), raise);
         let end = Instant::now() + PATIENCE;
@@ -280,8 +286,8 @@ impl Call<'_> {
             if let Some(a) = n.answer.take() { return Ok(a) }
             drop(n);
             let mut open = p.accounts.iter().map(|a| self.core.is_open(a));
-            // an import can go to any vault, the rest need every one
-            if stage == "unlock" && if u.kind == "import" { open.any(|x| x) } else { open.all(|x| x) } { return Ok(String::new()) }
+            // an import can go to any vault, and fnox doesn't say which one it needs, so those go on after the first
+            if stage == "unlock" && if ["import", "fnox"].contains(&u.kind) { open.any(|x| x) } else { open.all(|x| x) } { return Ok(String::new()) }
         }
     }
     /// Values to use now, and what a rule is tied to. They differ for one-time codes.
@@ -330,12 +336,12 @@ impl Call<'_> {
         let (values, tie) = self.read(&mut u.keys)?;
         let turns = |k: &[Key]| -> Vec<u64> { k.iter().map(|k| self.core.turn(&k.acc)).collect() };
         let mine = turns(&u.keys);
-        if g.brief.lock().unwrap().iter().any(|b| b.kind == u.kind && b.target == u.target && b.keys == u.keys && b.turns == mine) {
+        if !u.once && g.brief.lock().unwrap().iter().any(|b| b.kind == u.kind && b.target == u.target && b.keys == u.keys && b.turns == mine) {
             g.note(self, u, "rule");
             return Ok(values);
         }
         let rules: Vec<Rule> = g.saved.lock().unwrap().rules.iter().filter(|r| r.kind == u.kind && r.target == u.target && r.keys == u.keys).cloned().collect();
-        if rules.iter().any(|r| seal(&r.salt, u.kind, &u.target, &u.keys, &tie) == r.mac) {
+        if !u.once && rules.iter().any(|r| seal(&r.salt, u.kind, &u.target, &u.keys, &tie) == r.mac) {
             // worked out once per unlock, because it is slow on purpose
             g.brief.lock().unwrap().push(Brief { kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), turns: mine });
             g.note(self, u, "rule");
@@ -350,6 +356,7 @@ impl Call<'_> {
         // the vault may have locked while the question was open
         if turns(&u.keys) != mine { return Err(crate::LOCKED.into()) }
         match how.as_str() {
+            _ if u.once => {}
             "always" => {
                 let salt = random();
                 let mac = seal(&salt, u.kind, &u.target, &u.keys, &tie);
@@ -403,7 +410,7 @@ impl Agents {
         let read = |f: &str| fs::read(dir.join(f)).unwrap_or_default();
         Self {
             dir: dir.into(), helper, saved: Mutex::new(serde_json::from_slice(&read("agents.json")).unwrap_or_default()), log: Mutex::new(serde_json::from_slice(&read("agents-log.json")).unwrap_or_default()),
-            brief: Mutex::default(), now: Mutex::default(), changed: Condvar::new(), one: Mutex::default(), live: Mutex::default(), tickets: Mutex::default(), show: Mutex::default(), hwnd: Mutex::default(), listening: Mutex::default(), opened: Mutex::default(), unsaved: Mutex::default(), skip: Mutex::default(),
+            brief: Mutex::default(), now: Mutex::default(), changed: Condvar::new(), one: Mutex::default(), live: Mutex::default(), tickets: Mutex::default(), given: Mutex::default(), show: Mutex::default(), hwnd: Mutex::default(), listening: Mutex::default(), opened: Mutex::default(), unsaved: Mutex::default(), skip: Mutex::default(),
         }
     }
     pub fn start(&self, core: &Arc<Core>, hwnd: usize, show: Show) {
@@ -510,10 +517,10 @@ impl Agents {
 
 fn pipe_name() -> String {
     let v = |k| std::env::var(k).unwrap_or_default();
-    format!(r"\\.\pipe\vault-desktop-agents{}-{}-{}", if cfg!(debug_assertions) { "-dev" } else { "" }, v("USERDOMAIN"), v("USERNAME"))
+    format!(r"\\.\pipe\vault-desktop-agents{}-{}-{}", if cfg!(debug_assertions) { format!("-dev{}", v("VAULT_DESKTOP_PIPE")) } else { String::new() }, v("USERDOMAIN"), v("USERNAME"))
 }
-/// The program that started `vault-agent`, for the person to recognise. Shells in between say nothing useful.
-fn caller(f: &File) -> String {
+/// The program at the other end and those that started it, nearest first: process and name, in small letters.
+fn ancestors(f: &File) -> Vec<(u32, String)> {
     let mut pid = 0;
     let mut all: HashMap<u32, (u32, String)> = HashMap::new();
     unsafe {
@@ -529,16 +536,18 @@ fn caller(f: &File) -> String {
             let _ = CloseHandle(h);
         }
     }
-    let dull = ["vault-agent", "cmd", "powershell", "pwsh", "bash", "sh", "conhost"];
-    let mut first = None;
-    for _ in 0..12 {
-        let Some((up, exe)) = all.get(&pid) else { break };
-        let name = exe.rsplit_once('.').map_or(exe.as_str(), |x| x.0).to_string();
-        if !dull.contains(&name.to_lowercase().as_str()) { return name }
-        if first.is_none() && name != "vault-agent" { first = Some(name) }
+    let mut out: Vec<(u32, String)> = vec![];
+    while let Some((up, exe)) = all.get(&pid).filter(|_| out.len() < 40 && out.iter().all(|x| x.0 != pid)) {
+        out.push((pid, exe.rsplit_once('.').map_or(exe.as_str(), |x| x.0).to_lowercase()));
         pid = *up;
     }
-    first.unwrap_or("A program".into())
+    out
+}
+/// The program that started `vault-agent`, for the person to recognise. Shells in between say nothing useful.
+fn caller(f: &File) -> String {
+    let dull = ["vault-agent", "cmd", "powershell", "pwsh", "bash", "sh", "conhost"];
+    let up = ancestors(f);
+    up.iter().find(|p| !dull.contains(&p.1.as_str())).or(up.iter().find(|p| p.1 != "vault-agent")).map_or("A program".into(), |p| p.1.clone())
 }
 fn listen(core: Arc<Core>) {
     if std::mem::replace(&mut *core.agents.listening.lock().unwrap(), true) { return }
@@ -584,6 +593,8 @@ fn handle(core: &Arc<Core>, f: &File) {
         // these two keep talking on this connection, and answer for themselves
         Some("connect") => c.connect(&q).map(|_| None),
         Some("run") => c.run(&q).map(|_| None),
+        Some("fnox") => c.fnox(&q).map(|_| None),
+        Some("fnox-read") => c.fnox_read(&q).map(|_| None),
         _ => Err("This version of Vault Desktop can't do that.".into()),
     };
     match r {

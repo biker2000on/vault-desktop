@@ -19,10 +19,10 @@ export type PasskeyState = 'unsupported' | 'off' | 'waiting' | 'on'
 export interface PasskeyPrompt { id: string; stage: 'unlock' | 'pick' | 'save'; rp: string; user: string; accounts: string[]; options: { acc: string; item: string; user: string }[] }
 /** One end of a synced pair. The id is the vault's own, without the account in front. */
 export interface PairSide { acc: string; kind: 'folder' | 'col'; place: string }
-type AgentUse = 'request' | 'connect' | 'run' | 'login' | 'import' | 'switch'
+type AgentUse = 'request' | 'connect' | 'run' | 'login' | 'import' | 'switch' | 'fnox'
 export interface AgentKey { acc: string; item: string; field: string; name: string }
 /** An agent that waits for a person: to unlock a vault, or to allow something. */
-export interface AgentPrompt { id: string; stage: 'unlock' | 'allow'; who: string; kind: AgentUse; target: string; detail: string; open: boolean; accounts: string[]; keys: AgentKey[]; entries: { name: string; title: string }[] }
+export interface AgentPrompt { id: string; stage: 'unlock' | 'allow'; who: string; kind: AgentUse; target: string; detail: string; open: boolean; once: boolean; accounts: string[]; keys: AgentKey[]; entries: { name: string; title: string }[] }
 export interface AgentEvent { at: number; who: string; kind: AgentUse; target: string; keys: AgentKey[]; how: 'allowed' | 'rule' | 'declined' }
 /** What agents may use: a place with all that's in it, or one item. */
 export interface AgentSide { acc: string; kind: 'folder' | 'col' | 'item'; place: string }

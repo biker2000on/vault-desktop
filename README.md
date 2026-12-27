@@ -124,14 +124,32 @@ What it does not stop:
 - MCP servers that are already running keep their key when the vault locks. Stop them under Settings, Agent access.
 - The login helper can't tell a wrong password page from a signed-in page if the site shows no fields. Frames and CAPTCHAs are left to the person.
 
-Build: `cargo build --release` in `agent-cli`, then copy `vault-agent.exe` to `src-tauri/agent/`. Test: `cargo build` in `agent-cli`, a debug build of the app, then `node tests/live-agents.cjs <playwright path>`. `node tests/live-agent-sync.cjs <playwright path>` plays two computers with one account. Run at most two desktop suites at a time.
+### fnox
+
+[fnox](https://fnox.jdx.dev) puts keys in the environment of commands, from a `fnox.toml` that only holds references and can go in git. `agent-cli/provider.lua` is its plugin for Vault Desktop. `vault-agent fnox-setup` adds it to fnox's global settings as the provider `vault-desktop`, once per computer.
+
+```toml
+[secrets]
+API_KEY = { provider = "vault-desktop", value = "ITEM-ID/password", if_missing = "error" }
+```
+
+- The reference is in an item's menu, **Copy fnox reference**. It has no account in it, so it works on every computer. The item has to be shared with agents. Without `if_missing = "error"`, fnox runs the command without the key when it can't get it.
+- **A person** runs fnox as usual. The app shows the exact command and folder, read from the fnox process itself. Commands that print keys (`get`, `export`, shell integration) can only be allowed once.
+- **An agent** that runs fnox is refused, because fnox would show it the keys. It uses `vault-agent fnox -- COMMAND` instead: the app asks fnox which references the folder needs, gets the person's yes for the command and those keys, and only then starts fnox, with the keys hidden in the output.
+- `vault-agent switch .env NAME=REFERENCE` writes a `fnox.toml` beside a `.env` file, after `import`. The `.env` file is not changed.
+- fnox's daemon is told not to keep these keys (`daemon_cache = false`).
+
+Agents are recognised by the programs that started fnox (`agents/fnox.rs`, `AGENTS`). An agent that cuts that link, or one that isn't on the list, looks like a person. The question still comes, so only allow a command you just typed. A terminal inside an agent's app, such as Claude's, counts as the agent.
+
+Test: `node tests/live-fnox.cjs <playwright path> <folder with fnox.exe>`.
+
+Build: `cargo build --release` in `agent-cli`, then copy `vault-agent.exe` and `provider.lua` to `src-tauri/agent/`. Test: `cargo build` in `agent-cli`, a debug build of the app, then `node tests/live-agents.cjs <playwright path>`. `node tests/live-agent-sync.cjs <playwright path>` plays two computers with one account. Run at most two desktop suites at a time.
 
 ## Not done yet
 
 - Items that ask for the master password again. They are listed but stay closed. The same goes for editing items whose password the organization hides.
 - Attachments, and self-hosted servers.
 - Email alias services in the generator. Each needs its own account key.
-- Agent access and the fnox provider.
 
 ## Passkeys for Windows
 

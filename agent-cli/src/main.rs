@@ -1,5 +1,5 @@
 //! What agents talk to. Passes their requests to Vault Desktop, which does everything that needs a secret itself.
-//! No secret ever reaches this program.
+//! No secret reaches this program, except on its way to fnox when the person allowed that.
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Map, Value};
 use std::{
@@ -26,7 +26,11 @@ const HELP: &str = "Uses keys and logins from Vault Desktop without showing them
   vault-agent import FILE [NAME ...] [--folder PATH]
       Saves keys from such a file to the vault. Without names, those that look secret.
   vault-agent switch FILE NAME=REFERENCE [NAME=REFERENCE ...]
-      Makes the MCP servers in a settings file take these keys from the vault.
+      Makes the MCP servers in a settings file take these keys from the vault. For a .env file, writes a fnox.toml beside it.
+  vault-agent fnox [--profile NAME] -- COMMAND [ARGUMENTS]
+      Runs a command with the keys that fnox.toml in this folder takes from the vault, and hides them in the output.
+  vault-agent fnox-setup
+      Tells fnox about Vault Desktop, once on each computer.
   vault-agent mcp
       The MCP server that gives agents these tools.
 
@@ -37,7 +41,7 @@ type Res<T> = Result<T, String>;
 
 fn open() -> Res<File> {
     let v = |k| std::env::var(k).unwrap_or_default();
-    let name = format!(r"\\.\pipe\vault-desktop-agents{}-{}-{}", if cfg!(debug_assertions) { "-dev" } else { "" }, v("USERDOMAIN"), v("USERNAME"));
+    let name = format!(r"\\.\pipe\vault-desktop-agents{}-{}-{}", if cfg!(debug_assertions) { format!("-dev{}", v("VAULT_DESKTOP_PIPE")) } else { String::new() }, v("USERDOMAIN"), v("USERNAME"));
     let end = Instant::now() + Duration::from_secs(12);
     let mut started = cfg!(debug_assertions);
     loop {
@@ -116,13 +120,13 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "required": ["file"], "properties": { "file": file } }, "annotations": { "readOnlyHint": true } },
         { "name": "import_keys", "description": "Saves keys from a .env file or MCP settings to the person's vault. The person sees the list, can leave some out, picks the folder and confirms. Returns a reference for each saved key, never the key. The file is not changed. Safe to repeat: keys that are already saved are not saved twice.",
           "inputSchema": { "type": "object", "required": ["file"], "properties": { "file": file, "names": { "type": "array", "items": { "type": "string" }, "description": "Names exactly as list_key_names gives them. Leave out for all that look secret." }, "folder": { "type": "string", "description": "Path of a shared folder to suggest, like Agents/MCP." } } } },
-        { "name": "switch_mcp_settings", "description": "Changes MCP servers in a settings file so they take their keys from the vault instead of from the file. Import the keys first. Only do this when the person has asked for it. Keeps a copy of the file. Never delete that copy or the keys in other files without asking.",
+        { "name": "switch_mcp_settings", "description": "Changes MCP servers in a settings file so they take their keys from the vault instead of from the file. For a .env file, writes a fnox.toml beside it with references to the keys, and leaves the .env file alone. Import the keys first. Only do this when the person has asked for it. Keeps a copy of the file. Never delete that copy or the keys in other files without asking.",
           "inputSchema": { "type": "object", "required": ["file", "keys"], "properties": { "file": file, "keys": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each key's name as list_key_names gives it, with its reference from import_keys." } } } },
     ])
 }
 fn guide() -> String {
     let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or("vault-agent".into());
-    format!("Uses the person's keys and logins without revealing them. Start with find_secrets. Never ask the person to paste a password or key into the chat, and never try to read one another way.\n\nTo run a command that needs a key: \"{me}\" run --env NAME=REFERENCE -- command arguments\nTo set up an MCP server that needs a key, use one of these as its command:\n\"{me}\" run --env API_KEY=REFERENCE -- npx some-mcp-server\n\"{me}\" connect https://example.com/mcp --item REFERENCE\n\nTo move keys out of .env files or MCP settings, use list_key_names, then import_keys. Don't open those files yourself.\n\nThe person approves each new use in Vault Desktop.")
+    format!("Uses the person's keys and logins without revealing them. Start with find_secrets. Never ask the person to paste a password or key into the chat, and never try to read one another way.\n\nTo run a command that needs a key: \"{me}\" run --env NAME=REFERENCE -- command arguments\nTo set up an MCP server that needs a key, use one of these as its command:\n\"{me}\" run --env API_KEY=REFERENCE -- npx some-mcp-server\n\"{me}\" connect https://example.com/mcp --item REFERENCE\n\nTo run a command in a project with a fnox.toml: \"{me}\" fnox -- command arguments\nDon't run fnox yourself, because it could show you the keys.\n\nTo move keys out of .env files or MCP settings, use list_key_names, then import_keys. Don't open those files yourself.\n\nThe person approves each new use in Vault Desktop.")
 }
 fn mcp() -> Res<i32> {
     let out = Arc::new(Mutex::new(io::stdout()));
@@ -166,6 +170,42 @@ fn mcp() -> Res<i32> {
 fn pair(s: &str, by: char, what: &str) -> Res<(String, Value)> {
     s.split_once(by).map(|(a, b)| (a.trim().into(), json!(b.trim()))).ok_or(format!("{what} should look like NAME{by}VALUE."))
 }
+/// Adds us to fnox's own settings, or corrects where we are.
+fn setup() -> Res<i32> {
+    use std::{fs, path::PathBuf};
+    let v = |k| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = v("FNOX_CONFIG_DIR").or(v("USERPROFILE").map(|h| h.join(".config").join("fnox"))).ok_or("Your user folder was not found.")?;
+    let file = dir.join("config.toml");
+    let here = std::env::current_exe().map_err(|e| e.to_string())?.parent().unwrap().to_path_buf();
+    if !here.join("provider.lua").is_file() { return Err("provider.lua is missing beside this program.".into()) }
+    let old = if file.exists() { fs::read_to_string(&file).map_err(|e| format!("{} can't be read: {e}", file.display()))? } else { String::new() };
+    let new = with_us(&old, &here.display().to_string());
+    let part = dir.join("config.toml.part");
+    fs::create_dir_all(&dir).and_then(|_| fs::write(&part, new)).and_then(|_| fs::rename(&part, &file)).map_err(|e| format!("{} can't be saved: {e}", file.display()))?;
+    println!("fnox can now use Vault Desktop. Saved in {}\n\nIn a project's fnox.toml, a secret looks like this:\n\n[secrets]\nAPI_KEY = {{ provider = \"vault-desktop\", value = \"REFERENCE\", if_missing = \"error\" }}\n\nRight-click an item in Vault Desktop to copy its reference.", file.display());
+    Ok(0)
+}
+fn with_us(old: &str, dir: &str) -> String {
+    const HEAD: &str = "[providers.vault-desktop]";
+    let mut keep: Vec<&str> = vec![];
+    let mut ours = false;
+    for l in old.lines() {
+        if l.trim_start().starts_with('[') { ours = l.trim() == HEAD }
+        if !ours { keep.push(l) }
+    }
+    while keep.last().is_some_and(|l| l.trim().is_empty()) { keep.pop(); }
+    let mut s = keep.join("\n");
+    if !s.is_empty() { s.push_str("\n\n") }
+    // fnox's own memory would hand the keys to anyone who asks
+    s + &format!("{HEAD}\ntype = \"lua\"\nplugin = {}\ndaemon_cache = false\n", json!(dir))
+}
+#[cfg(test)]
+#[test]
+fn setup_only_touches_our_part() {
+    let a = with_us("[providers.x]\ntype = \"plain\"\n", r"C:\a b");
+    assert_eq!(a, "[providers.x]\ntype = \"plain\"\n\n[providers.vault-desktop]\ntype = \"lua\"\nplugin = \"C:\\\\a b\"\ndaemon_cache = false\n");
+    assert_eq!(with_us(&(a.clone() + "\n[z]\nq = 1\n"), r"D:\n"), "[providers.x]\ntype = \"plain\"\n\n[z]\nq = 1\n\n[providers.vault-desktop]\ntype = \"lua\"\nplugin = \"D:\\\\n\"\ndaemon_cache = false\n");
+}
 fn go() -> Res<i32> {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     if a.is_empty() || ["-h", "--help", "help"].contains(&a[0].as_str()) { println!("{HELP}"); return Ok(0) }
@@ -180,6 +220,7 @@ fn go() -> Res<i32> {
             "--env" => { let (k, v) = pair(&next()?, '=', "--env")?; env.insert(k, v); }
             "--set" => { let (k, v) = pair(&next()?, '=', "--set")?; set.insert(k, v); }
             "--with" => { let (k, v) = pair(&next()?, ':', "--with")?; with.insert(k, v); }
+            "--profile" => q["profile"] = json!(next()?),
             "--folder" => q["folder"] = json!(next()?),
             "--item" => q["item"] = json!(next()?),
             "--body" => q["body"] = json!(next()?),
@@ -203,7 +244,9 @@ fn go() -> Res<i32> {
             if what == "switch" { q["keys"] = Value::Object(free[1..].iter().map(|x| x.rsplit_once('=').map(|(a, b)| (a.to_string(), json!(b))).ok_or(format!("{x} should look like NAME=REFERENCE."))).collect::<Res<_>>()?) }
             print(ask(&q)?)
         }
-        "run" => {
+        "fnox-setup" => setup(),
+        "fnox-read" => { q["names"] = json!(free); println!("{}", ask(&q)?); Ok(0) }
+        "run" | "fnox" => {
             q["command"] = json!(rest);
             q["cwd"] = json!(std::env::current_dir().map_err(|e| e.to_string())?);
             q["env"] = Value::Object(env);

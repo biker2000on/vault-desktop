@@ -2,6 +2,7 @@
 //!
 //! `names` lists what a file holds, `import` saves chosen keys as new items, and `switch` makes MCP settings use the
 //! items instead. Nothing is ever overwritten in the vault, and a file only changes in `switch`.
+//! For a `.env` file, `switch` writes a `fnox.toml` beside it and leaves the file itself alone.
 use super::*;
 use crate::vault::wipe;
 use std::ops::Range;
@@ -257,7 +258,7 @@ impl Call<'_> {
         Ok(json!({ "file": s.path, "names": list }))
     }
     /// Asks one thing in the window, after any other question, and puts the window back afterwards.
-    fn in_turn<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub(super) fn in_turn<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         let g = self.agents();
         let _one = g.one.lock().unwrap_or_else(|e| e.into_inner());
         let r = f();
@@ -346,6 +347,7 @@ impl Call<'_> {
         let mut want: Vec<(&Found, Key)> = vec![];
         for (n, r) in q["keys"].as_object().into_iter().flatten() { want.push((s.get(n)?, Key::read(r.as_str().unwrap_or_default())?)) }
         if want.is_empty() { return Err("Say which keys to take from the vault.".into()) }
+        if want.iter().all(|w| w.0.at.is_none()) { return self.to_fnox(&s, &want) }
         let mut by: Vec<(Vec<String>, Vec<(Spot, String)>)> = vec![];
         for (f, k) in &want {
             let Some((path, spot)) = &f.at else { return Err("Only MCP settings can be switched.".into()) };
@@ -368,20 +370,7 @@ impl Call<'_> {
         }
         serde_json::from_str::<serde::de::IgnoredAny>(&text[mark..]).map_err(|_| "Those settings can't be changed safely.")?;
         let mut u = Use { kind: "switch", target: s.path.display().to_string(), entries: by.iter().map(|b| Entry { name: b.0.last().unwrap().clone(), title: if b.0.len() > 2 { b.0[1].clone() } else { String::new() } }).collect(), keys: want.iter().map(|w| w.1.clone()).collect(), ..Default::default() };
-        let backup = self.in_turn(|| {
-            let mut shut: Vec<String> = u.keys.iter().map(|k| k.acc.clone()).filter(|a| !self.core.is_open(a)).collect();
-            if shut.iter().any(|a| self.core.account(a).is_err()) { return Err("No item with that reference is shared with agents.".into()) }
-            shut.sort();
-            shut.dedup();
-            let asked = !shut.is_empty();
-            if asked { self.wait("unlock", &u, shut, true)?; }
-            let values = self.read(&mut u.keys)?.1;
-            if let Some(n) = want.iter().zip(&values).position(|((f, _), v)| f.value != *v) { return Err(format!("The item for {} doesn't hold the same key as the file. Import it first.", want[n].0.name)) }
-            self.wait("allow", &u, vec![], !asked).inspect_err(|_| g.note(self, &u, "declined"))?;
-            if !hello(*g.hwnd.lock().unwrap(), "Change your MCP settings")? {
-                g.note(self, &u, "declined");
-                return Err("The person did not confirm this with Windows Hello.".into());
-            }
+        let backup = self.replace(&mut u, &want, || {
             let lost = |e: std::io::Error| format!("The settings could not be saved: {e}");
             // Claude rewrites this file often, and its changes must not be lost
             if fs::read_to_string(&s.path).map_err(lost)? != *s.text { return Err("The file changed in the meantime, so nothing was done. Try again.".into()) }
@@ -389,14 +378,68 @@ impl Call<'_> {
             fs::create_dir_all(&dir).map_err(lost)?;
             let backup = dir.join(format!("{}-{}", now(), s.path.file_name().unwrap_or_default().to_string_lossy()));
             fs::write(&backup, s.text.as_bytes()).map_err(lost)?;
-            let mut part = s.path.clone().into_os_string();
-            part.push(".vault-part");
-            fs::write(&part, text.as_bytes()).and_then(|_| fs::rename(&part, &s.path)).map_err(|e| { let _ = fs::remove_file(&part); lost(e) })?;
+            put(&s.path, &text)?;
             Ok(backup)
         })?;
         g.note(self, &u, "allowed");
         Ok(json!({ "switched": by.iter().map(|b| b.0.last().unwrap()).collect::<Vec<_>>(), "backup": backup, "note": "Claude Code has to be restarted. The first start of each server asks the person for permission. The backup still holds the keys in plain text, so it should be deleted once everything works, but only when the person says so." }))
     }
+    /// Checks that the vault holds the same keys as the file, asks, and only then changes something.
+    fn replace<T>(&self, u: &mut Use, want: &[(&Found, Key)], change: impl FnOnce() -> Result<T>) -> Result<T> {
+        let g = self.agents();
+        self.in_turn(|| {
+            let mut shut: Vec<String> = u.keys.iter().map(|k| k.acc.clone()).filter(|a| !self.core.is_open(a)).collect();
+            if shut.iter().any(|a| self.core.account(a).is_err()) { return Err("No item with that reference is shared with agents.".into()) }
+            shut.sort();
+            shut.dedup();
+            let asked = !shut.is_empty();
+            if asked { self.wait("unlock", u, shut, true)?; }
+            let values = self.read(&mut u.keys)?.1;
+            if let Some(n) = want.iter().zip(&values).position(|((f, _), v)| f.value != *v) { return Err(format!("The item for {} doesn't hold the same key as the file. Import it first.", want[n].0.name)) }
+            self.wait("allow", u, vec![], !asked).inspect_err(|_| g.note(self, u, "declined"))?;
+            if !hello(*g.hwnd.lock().unwrap(), "Change your settings")? {
+                g.note(self, u, "declined");
+                return Err("The person did not confirm this with Windows Hello.".into());
+            }
+            change()
+        })
+    }
+    /// Writes a `fnox.toml` beside a `.env` file. It only holds references, so it can go in git.
+    fn to_fnox(&self, s: &Source, want: &[(&Found, Key)]) -> Result<Value> {
+        let path = s.path.with_file_name("fnox.toml");
+        let old = if path.exists() { fs::read_to_string(&path).map_err(|_| "The fnox.toml in that folder can't be read.")? } else { String::new() };
+        let refs: Vec<(&str, String)> = want.iter().map(|(f, k)| (f.name.as_str(), if k.field.is_empty() { k.item.clone() } else { format!("{}/{}", k.item, k.field) })).collect();
+        let text = with_secrets(&old, &refs)?;
+        let mut u = Use { kind: "switch", target: path.display().to_string(), detail: "fnox".into(), entries: want.iter().map(|w| Entry { name: w.0.name.clone(), title: String::new() }).collect(), keys: want.iter().map(|w| w.1.clone()).collect(), ..Default::default() };
+        self.replace(&mut u, want, || {
+            if fs::read_to_string(&path).unwrap_or_default() != old { return Err("fnox.toml changed in the meantime, so nothing was done. Try again.".into()) }
+            put(&path, &text)
+        })?;
+        self.agents().note(self, &u, "allowed");
+        let left: Vec<&str> = s.found.iter().filter(|f| !want.iter().any(|w| w.0.name == f.name)).map(|f| f.name.as_str()).collect();
+        Ok(json!({ "written": path, "keys": refs.iter().map(|r| r.0).collect::<Vec<_>>(), "not_moved": left, "note": "The .env file is unchanged and still holds the keys in plain text. Only delete it, or keys in it, when the person says so. fnox has to know Vault Desktop: the person sets that up once with vault-agent fnox-setup. Run commands with: vault-agent fnox -- COMMAND" }))
+    }
+}
+/// Replaces a file in one step, so that it is never half written.
+fn put(path: &Path, text: &str) -> Result<()> {
+    let mut part = path.to_path_buf().into_os_string();
+    part.push(".vault-part");
+    fs::write(&part, text.as_bytes()).and_then(|_| fs::rename(&part, path)).map_err(|e| { let _ = fs::remove_file(&part); format!("The settings could not be saved: {e}") })
+}
+fn with_secrets(old: &str, refs: &[(&str, String)]) -> Result<String> {
+    use toml_edit::{table, value, DocumentMut, InlineTable};
+    let mut d: DocumentMut = old.parse().map_err(|_| "The fnox.toml in that folder isn't valid.")?;
+    let all = d.entry("secrets").or_insert(table()).as_table_like_mut().ok_or("The fnox.toml in that folder isn't valid.")?;
+    for (n, r) in refs {
+        if all.contains_key(n) { return Err(format!("fnox.toml already has {n}, so nothing was changed.")) }
+        let mut t = InlineTable::new();
+        t.insert("provider", fnox::PROVIDER.into());
+        t.insert("value", r.as_str().into());
+        // the default is to run the command without the key
+        t.insert("if_missing", "error".into());
+        all.insert(n, value(t));
+    }
+    Ok(d.to_string())
 }
 
 #[cfg(test)]
@@ -409,6 +452,14 @@ mod tests {
         let v: Vec<(String, String)> = dotenv(t.trim_start_matches('\u{feff}')).into_iter().map(|(a, b)| (a, b.to_string())).collect();
         let want = [("B", "two words"), ("C", "it"), ("D", "x\n\"y\" # no"), ("E", "line 1\nF=not a key\nline 2"), ("G", "a#b"), ("H", ""), ("A", "3"), ("I", "'open"), ("J", "last")];
         assert_eq!(v, want.map(|(a, b)| (a.to_string(), b.to_string())));
+    }
+    #[test]
+    fn fnox_settings_keep_what_was_there() {
+        let old = "# mine\nroot = true\n\n[secrets]\nA = { default = \"1\" } # why\n\n[providers.x]\ntype = \"plain\"\n";
+        let new = with_secrets(old, &[("B", "id/password".into())]).unwrap();
+        assert_eq!(new, old.replace("# why\n", "# why\nB = { provider = \"vault-desktop\", value = \"id/password\", if_missing = \"error\" }\n"));
+        assert!(with_secrets(old, &[("A", "id".into())]).is_err() && with_secrets("[", &[]).is_err());
+        assert_eq!(with_secrets("", &[("B", "id".into())]).unwrap(), "[secrets]\nB = { provider = \"vault-desktop\", value = \"id\", if_missing = \"error\" }\n");
     }
     #[test]
     fn mcp_keys_are_found_wherever_they_are() {

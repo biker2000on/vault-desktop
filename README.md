@@ -144,3 +144,7 @@ Settings, "Answer Windows passkey prompts" makes the app a passkey provider in W
 - While the option is on, Windows keeps the websites and usernames of the passkeys. `passkeys.json` holds only which account has which passkey id, so a prompt can ask for the right locked vault.
 - Not supported: vaults opened with `bw`, items that ask for the master password again or hide their password, keys other than ES256, and the PRF extension.
 - Test builds use another package name and accept unsigned requests from the test client. Release builds have that code compiled out.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

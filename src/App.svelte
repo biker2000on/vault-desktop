@@ -49,6 +49,7 @@
     if (c && k === 'p') return run(() => store.copyField(store.current, 'password'))
     if (c && k === 'u') return run(() => store.copyField(store.current, 'username'))
     if (c && e.shiftKey && k === 'c') return run(() => store.copyField(store.current, 'totp'))
+    if (c && k === 'o') return run(() => store.visit(store.current))
     if (c && k === 'm') return run(() => store.askMove())
     if (c && k === 'e') return run(() => store.current && store.editItem(store.current))
     if (k === 'escape') { store.sel = []; store.narrowNav = false }

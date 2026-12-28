@@ -2,6 +2,7 @@ import { demo } from './demo'
 import { buildTree, join, leaf, parent, planMove, within, type Node, type Plan } from './places'
 import { parseQuery, score, type Doc } from './search'
 import { totp } from './totp'
+import { webUrl } from './web'
 import { HELD, live, native, type AgentPrompt, type AgentSide, type AgentState, type EngineInfo, type Pair, type PairReport, type PairSide, type PasskeyPrompt, type Reply, type Vault } from './live'
 import { compare, invert, relabel, snap, toOps, type Op, type Patch, type Snap } from './changes'
 import { derive, type Account, type Engine, type Item, type ItemType, type Org, type Place, type Scope } from './types'
@@ -415,6 +416,14 @@ class Store {
     const what = name ? `${name}: ${label.toLowerCase()} copied` : `${label} copied`
     // Only the native shell can clear reliably, so only it says so.
     this.say(native && wait ? `${what}. Clears in ${wait} s.` : what)
+  }
+  /** Opens a website in the person's browser: the one given, or the item's first that can be opened. */
+  async visit(i: Item | null | undefined, saved?: string) {
+    if (!i) return
+    const url = saved === undefined ? i.uris.map(webUrl).find(Boolean) : webUrl(saved)
+    if (!url) return this.say(`${i.name || 'This item'} has no website to open`)
+    if (!native) return void window.open(url, '_blank', 'noopener')
+    try { await live.openWebsite(url) } catch (e) { this.say(String(e)) }
   }
   /** Copies a value that Rust is holding. It never reaches this window. */
   async copyHeld(i: Item, key: string, label: string) {

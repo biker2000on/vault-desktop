@@ -507,6 +507,21 @@ async fn passkeys_set(app: App<'_>, on: bool) -> Result<String> {
 fn passkeys_settings() -> Result<()> {
     std::process::Command::new("explorer.exe").arg("ms-settings:passkeys-advancedoptions").spawn().map(|_| ()).map_err(|e| e.to_string())
 }
+/// Opens a website in the person's own browser. Only web addresses, because Windows would also start programs.
+#[tauri::command]
+fn open_website(url: String) -> Result<()> {
+    if !is_web(&url) { return Err("Only web addresses can be opened.".into()) }
+    // tests look at what would have opened
+    #[cfg(debug_assertions)]
+    if let Ok(f) = std::env::var("VAULT_DESKTOP_BROWSER") { return std::fs::write(f, url).map_err(|e| e.to_string()) }
+    use windows::{core::{w, HSTRING, PCWSTR}, Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL}};
+    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    if r.0 as usize > 32 { Ok(()) } else { Err("Windows couldn't open your browser. Check the default browser in Windows Settings.".into()) }
+}
+fn is_web(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else { return false };
+    rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '[') && url.chars().all(|c| c.is_ascii_graphic() && !"\"<>\\^`{|}".contains(c))
+}
 /// What a passkey request is waiting for, for a window that opened after it arrived.
 #[tauri::command]
 fn passkey_prompt(app: App<'_>) -> Option<passkeys::Prompt> {
@@ -568,7 +583,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![boot, add_account, remove_account, unlock, answer, cancel, sync, change, save_item, transfer, set_engine, lock, reveal, code, copy_held, copy_secret, passkeys_state, passkeys_set, passkeys_settings, passkey_prompt, passkey_answer, tray::stay_in_tray, pairs, pair_preview, pair_add, pair_run, pair_remove, agents_state, agents_set, agents_share, agents_drop_rule, agents_stop, agent_prompt, agent_answer])
+        .invoke_handler(tauri::generate_handler![boot, add_account, remove_account, unlock, answer, cancel, sync, change, save_item, transfer, set_engine, lock, reveal, code, copy_held, copy_secret, passkeys_state, passkeys_set, passkeys_settings, open_website, passkey_prompt, passkey_answer, tray::stay_in_tray, pairs, pair_preview, pair_add, pair_run, pair_remove, agents_state, agents_set, agents_share, agents_drop_rule, agents_stop, agent_prompt, agent_answer])
         .build(tauri::generate_context!())
         .expect("error while running Vault Desktop")
         .run(|app, e| if let tauri::RunEvent::Exit = e { app.state::<Arc<Core>>().close() });

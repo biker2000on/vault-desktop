@@ -3,6 +3,7 @@
   import { store, ago, s } from '../lib/store.svelte'
   import { HELD, live } from '../lib/live'
   import { TYPE_FIELDS, TYPE_LABEL, type Item, type Scope } from '../lib/types'
+  import { webUrl } from '../lib/web'
   import TypeIcon from './TypeIcon.svelte'
   import Secret from './Secret.svelte'
   import Code from './Code.svelte'
@@ -62,7 +63,7 @@
   <div class="fields">
     {#each TYPE_FIELDS[item.type] as f}{#if item.data[f.key]}{@render field(f.key, f.label, item.data[f.key], f.hidden, f.mono)}{/if}{/each}
     {#if item.passkeys}<div class="fd"><div class="tx"><span class="lab">{item.passkeys === 1 ? 'Passkey' : 'Passkeys'}</span><div class="val">{item.passkeySites?.join(', ') || 'Saved in this item'}</div></div></div>{/if}
-    {#each item.uris.filter(Boolean) as u}<div class="fd"><div class="tx"><span class="lab">Website</span><div class="val">{u.replace(/^https?:\/\//, '')}</div></div><div class="ac"><button class="icon" aria-label="Open website" title="Open website" onclick={() => store.say('Opening websites is off in the prototype')}><ExternalLink size={17} /></button><button class="btn" aria-label="Copy website" onclick={() => store.copy(u, 'Website', item.name)}><Copy size={15} />Copy</button></div></div>{/each}
+    {#each item.uris.filter(Boolean) as u}<div class="fd"><div class="tx"><span class="lab">Website</span><div class="val">{u.replace(/^https?:\/\//, '')}</div></div><div class="ac">{#if webUrl(u)}<button class="btn" aria-label="Open website" title={webUrl(u)} onclick={() => store.visit(item, u)}><ExternalLink size={15} />Open</button>{/if}<button class="btn" aria-label="Copy website" onclick={() => store.copy(u, 'Website', item.name)}><Copy size={15} />Copy</button></div></div>{/each}
     {#each item.fields as f, n}{@render field('field:' + n, f.name, f.kind === 2 ? (f.value === 'true' ? 'Yes' : 'No') : f.kind === 3 ? 'Filled from another value in this item' : f.value, f.hidden)}{/each}
     {#if item.notes}<div class="fd"><div class="tx"><span class="lab">Notes</span><div class="val notes">{item.notes}</div></div></div>{/if}
   </div>

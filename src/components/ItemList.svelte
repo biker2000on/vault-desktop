@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { webUrl } from '../lib/web'
   import { Check, Search, Plus, ArrowDown, ArrowUp, Copy, User, Clock3, Star, Users, X, FolderInput, Trash2, RotateCcw } from '@lucide/svelte'
   import { store, scopeKey, ago, s, type SortKey, type MenuEntry } from '../lib/store.svelte'
   import { TYPE_LABEL, type Item, type ItemType } from '../lib/types'
@@ -50,7 +51,7 @@
     const entries: MenuEntry[] = isTrash
       ? [{ label: 'Restore', run: () => store.restore(ids) }, { label: 'Delete forever', danger: true, sep: true, run: () => (store.dialog = { kind: 'purge', ids }) }]
       : [
-        ...(one && i.type === 'login' ? [{ label: 'Copy password', keys: 'Ctrl+P', run: () => store.copyField(i, 'password') }, { label: 'Copy username', keys: 'Ctrl+U', run: () => store.copyField(i, 'username') }, { label: 'Copy one-time code', keys: 'Ctrl+Shift+C', disabled: !i.data.totp, run: () => store.copyField(i, 'totp') }] : []),
+        ...(one && i.type === 'login' ? [{ label: 'Copy password', keys: 'Ctrl+P', run: () => store.copyField(i, 'password') }, { label: 'Copy username', keys: 'Ctrl+U', run: () => store.copyField(i, 'username') }, { label: 'Copy one-time code', keys: 'Ctrl+Shift+C', disabled: !i.data.totp, run: () => store.copyField(i, 'totp') }, { label: 'Open website', keys: 'Ctrl+O', disabled: !i.uris.some(webUrl), run: () => store.visit(i) }] : []),
         ...(one ? [{ label: 'Edit', keys: 'Ctrl+E', sep: i.type === 'login', disabled: !store.canEdit(i), run: () => store.editItem(i) }, { label: 'Show in its folder', run: () => store.showItem(i) }] : []),
         ...(one && store.real && ['login', 'note'].includes(i.type) ? [{ label: 'Use as an MCP key', run: () => (store.dialog = { kind: 'agentSetup', item: i }) }, { label: 'Copy fnox reference', run: () => { void navigator.clipboard.writeText(i.id.slice(i.id.indexOf(':') + 1)); store.say(store.sharedWithAgents(i) ? 'fnox reference copied' : 'fnox reference copied. fnox can use it once you let agents use this item.') } }] : []),
         ...(store.real && agents.length ? [agents.every(store.agentsHaveItem) ? { label: 'Stop sharing with agents', run: () => store.shareItemsWithAgents(agents, false) } : { label: 'Let agents use this'.replace('this', one ? 'this' : 'these'), run: () => store.shareItemsWithAgents(agents.filter((x) => !store.agentsHaveItem(x)), true) }] : []),

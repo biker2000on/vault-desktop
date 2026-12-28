@@ -79,6 +79,7 @@ export const live = {
   passkeysState: () => invoke<PasskeyState>('passkeys_state'),
   passkeysSet: (on: boolean) => invoke<PasskeyState>('passkeys_set', { on }),
   passkeysSettings: () => invoke<void>('passkeys_settings'),
+  openWebsite: (url: string) => invoke<void>('open_website', { url }),
   passkeyPrompt: () => invoke<PasskeyPrompt | null>('passkey_prompt'),
   passkeyAnswer: (id: string, answer: { acc: string; item: string | null } | null) => invoke<void>('passkey_answer', { id, answer }),
   onPasskey: (f: (p: PasskeyPrompt | null) => void) => listen<PasskeyPrompt | null>('passkey', (e) => f(e.payload)),

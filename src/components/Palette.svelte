@@ -3,6 +3,7 @@
   import { store, s } from '../lib/store.svelte'
   import { parseQuery, score } from '../lib/search'
   import type { Item, Place } from '../lib/types'
+  import { webUrl } from '../lib/web'
   import TypeIcon from './TypeIcon.svelte'
   import Mark from './Mark.svelte'
   let q = $state(store.resume ?? store.query), at = $state(0)
@@ -25,6 +26,7 @@
   function key(e: KeyboardEvent) {
     if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(hits.length - 1, at + 1) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1) }
+    else if (e.ctrlKey && e.key.toLowerCase() === 'o') { e.preventDefault(); if (cur?.kind === 'item') { const i = cur.i; if (i.uris.some(webUrl)) close(); void store.visit(i) } }
     else if (e.key === 'Enter' && cur) {
       e.preventDefault()
       if (cur.kind === 'place') return openPlace(cur.p)
@@ -57,7 +59,7 @@
   </div>
   {#each store.lockedAccounts as a}<div class="lk"><Lock size={15} /><span>{a.name} is locked and was not searched.</span><button onclick={() => { close(); store.go({ kind: 'vault', acc: a.id }); store.resume = q }}>Unlock</button></div>{/each}
   <footer class="key">
-    {#if cur?.kind === 'item' && cur.i.type === 'login'}<span><b>Enter</b> Copy password</span><span><b>Ctrl+Enter</b> Copy username</span>{#if cur.i.data.totp}<span><b>Alt+Enter</b> Copy code</span>{/if}<span><b>Shift+Enter</b> Open</span>{:else if cur}<span><b>Enter</b> Open</span>{:else}<span><b>Esc</b> Close</span>{/if}
+    {#if cur?.kind === 'item' && cur.i.type === 'login'}<span><b>Enter</b> Copy password</span><span><b>Ctrl+Enter</b> Copy username</span>{#if cur.i.data.totp}<span><b>Alt+Enter</b> Copy code</span>{/if}{#if cur.i.uris.some(webUrl)}<span><b>Ctrl+O</b> Open website</span>{/if}<span><b>Shift+Enter</b> Show item</span>{:else if cur}<span><b>Enter</b> Open</span>{:else}<span><b>Esc</b> Close</span>{/if}
   </footer>
 </dialog>
 <style>

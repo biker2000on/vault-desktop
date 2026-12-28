@@ -21,7 +21,7 @@
   const keys: { title: string; list: [string, string[][]][] }[] = [
     { title: 'Find', list: [['Search all vaults', [['Ctrl', 'K']]], ['Search in this place', [['Ctrl', 'F']]], ['Widen the search by one stop', [['Alt', '↑']]], ['Same search, all vaults', [['Ctrl', 'Shift', 'F']]]] },
     { title: 'Copy', list: [['Password', [['Ctrl', 'P'], ['Enter']]], ['Username', [['Ctrl', 'U']]], ['One-time code', [['Ctrl', 'Shift', 'C']]]] },
-    { title: 'Items', list: [['New item', [['Ctrl', 'N']]], ['Edit', [['Ctrl', 'E'], ['F2']]], ['Save while editing', [['Ctrl', 'S']]], ['Move or share', [['Ctrl', 'M']]], ['Move to trash', [['Del']]], ['Password and username generator', [['Ctrl', 'G']]]] },
+    { title: 'Items', list: [['New item', [['Ctrl', 'N']]], ['Open the website', [['Ctrl', 'O']]], ['Edit', [['Ctrl', 'E'], ['F2']]], ['Save while editing', [['Ctrl', 'S']]], ['Move or share', [['Ctrl', 'M']]], ['Move to trash', [['Del']]], ['Password and username generator', [['Ctrl', 'G']]]] },
     { title: 'Select', list: [['One item', [['Space'], ['Ctrl', 'Click']]], ['A range', [['Shift', 'Click']]], ['Everything shown', [['Ctrl', 'A']]], ['Clear the selection', [['Esc']]]] },
     { title: 'Folders and collections', list: [['Open or close', [['→'], ['←']]], ['Rename', [['F2']]], ['Delete', [['Del']]]] },
     { title: 'Anywhere', list: [['Undo', [['Ctrl', 'Z']]], ['Lock all vaults', [['Ctrl', 'L']]], ['Show this list', [['?']]]] },

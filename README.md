@@ -71,6 +71,8 @@ node tests/native.cjs <playwright path>  # release .exe: copying and window butt
 
 Words match name, username, website, location and notes. Filters: `in:home/network`, `type:card`, `user:`, `url:`, `vault:`, `has:code`, `is:shared`, `is:favorite`. Quote values with spaces. Passwords, card numbers, authenticator keys and hidden fields are never searched.
 
+**Ctrl+O** opens the selected login's website in the default browser, also from the Ctrl+K search. Only `http` and `https` addresses open (`src/lib/web.ts`, checked again in `open_website`); app ids and patterns saved as websites do not.
+
 ## How real vaults work
 
 - With `rbw`, each account is its own profile (`%APPDATA%` and `%LOCALAPPDATA%\rbw-vault-desktop-<id>`) with a background agent holding the keys. The password goes in through standard input. Locking or quitting the app stops the agent. Closing the window only hides it in the tray (a setting), so vaults stay open until they lock when idle; if the app crashes, the agent locks itself within 10 minutes.

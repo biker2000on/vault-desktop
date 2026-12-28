@@ -30,3 +30,22 @@ function fillPage(origin, login) {
   else if (codes.length === login.code?.length && codes.every((i) => i.maxLength === 1)) { codes.forEach((i, n) => put(i, login.code[n])); filled.push('code') }
   return { filled }
 }
+
+// What someone typed into the page's sign-in, sign-up or change-password form. Must not use anything outside itself.
+function readPage() {
+  const all = []
+  const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.matches('input')) all.push(el); if (el.shadowRoot) walk(el.shadowRoot) } }
+  walk(document)
+  const seen = all.filter((i) => { const b = i.getBoundingClientRect(); return i.value && b.width > 8 && b.height > 8 })
+  const about = (i) => [i.name, i.id, i.autocomplete, i.placeholder, i.getAttribute('aria-label'), ...[...(i.labels ?? [])].map((l) => l.textContent)].join(' ').toLowerCase()
+  const code = /\b(otp|totp|2fa|mfa|one.?time|verification.?code|security.?code|cvc|cvv|pin)\b/
+  // "show password" turns the field into a text field
+  const secret = seen.filter((i) => (i.type === 'password' || /\b(current|new)-password\b/.test(i.autocomplete)) && !code.test(about(i).replace(/[_-]/g, ' ')) && !i.autocomplete.startsWith('cc-'))
+  const last = secret.at(-1), same = secret.length > 1 && secret.filter((i) => i.value === last.value).length > 1
+  // when a password is changed the old one comes first
+  const pick = secret.find((i) => /new-password/.test(i.autocomplete)) ?? (same ? last : secret.find((i) => /\bnew/.test(about(i)))) ?? secret[0]
+  const names = seen.filter((i) => ['text', 'email', 'tel', ''].includes(i.getAttribute('type')?.toLowerCase() ?? '') && !secret.includes(i) && !code.test(about(i)) && !/search|coupon|captcha/.test(about(i)))
+  const mine = pick ? names.filter((i) => i.form === pick.form) : names
+  const user = mine.find((i) => /username|email/.test(i.autocomplete)) ?? mine.find((i) => i.type === 'email' || /user|e-?mail|login/.test(about(i))) ?? (pick ? mine.filter((i) => i.compareDocumentPosition(pick) & 4).at(-1) : null)
+  return { username: user?.value ?? '', password: pick?.value ?? '' }
+}

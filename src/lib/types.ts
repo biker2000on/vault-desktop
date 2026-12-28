@@ -57,7 +57,7 @@ export interface Send {
 export interface SendDraft { name: string; notes: string; text?: string; hidden: boolean; maxAccess: number | null; expires: string | null; deletes: string; password?: string; disabled: boolean; hideEmail: boolean }
 
 export type Scope =
-  | { kind: 'all' } | { kind: 'fav' } | { kind: 'trash' }
+  | { kind: 'all' } | { kind: 'fav' } | { kind: 'trash' } | { kind: 'archive' }
   | { kind: 'vault'; acc: string } | { kind: 'nofolder'; acc: string }
   | { kind: 'org'; org: string }
   | { kind: 'place'; place: 'folder' | 'col'; owner: string; path: string }

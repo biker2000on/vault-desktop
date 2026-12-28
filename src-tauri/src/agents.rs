@@ -198,7 +198,7 @@ fn inside<'a>(v: &'a Vault, acc: &str, places: &[Side]) -> Vec<&'a crate::vault:
 fn visible<'a>(v: &'a Vault, acc: &str, places: &[Side]) -> Vec<&'a crate::vault::Item> {
     let inside: Vec<&str> = inside(v, acc, places).into_iter().map(|p| p.id.as_str()).collect();
     let single: Vec<&str> = places.iter().filter(|s| s.acc == acc && s.kind == "item").map(|s| s.place.as_str()).collect();
-    v.items.iter().filter(|i| i.deleted.is_none() && !shared::is_note(i) && (single.contains(&i.id.as_str()) || i.folder.as_deref().is_some_and(|f| inside.contains(&f)) || i.cols.iter().any(|c| inside.contains(&c.as_str())))).collect()
+    v.items.iter().filter(|i| i.deleted.is_none() && !i.is_archived() && !shared::is_note(i) && (single.contains(&i.id.as_str()) || i.folder.as_deref().is_some_and(|f| inside.contains(&f)) || i.cols.iter().any(|c| inside.contains(&c.as_str())))).collect()
 }
 fn seal(salt: &str, kind: &str, target: &str, keys: &[Key], values: &[Secret]) -> String {
     use hmac::{Hmac, Mac};
@@ -391,7 +391,8 @@ impl Call<'_> {
         let places = g.saved.lock().unwrap().places.clone();
         let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
         let (mut items, mut locked) = (vec![], vec![]);
-        for a in self.core.accounts.lock().unwrap().clone() {
+        let accounts = self.core.accounts.lock().unwrap().clone();
+        for a in accounts {
             if !places.iter().any(|p| p.acc == a.id) { continue }
             let found = self.core.peek(&a.id, |v| Ok(visible(v, &a.id, &places).into_iter().filter_map(|i| {
                 let mut x = i.for_agents()?;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Search, WandSparkles, Lock, RefreshCw, Settings, Minus, Square, X, PanelLeft } from '@lucide/svelte'
+  import { Search, WandSparkles, Lock, RefreshCw, Settings, Minus, Square, X, PanelLeft, Download } from '@lucide/svelte'
   import { store } from '../lib/store.svelte'
   const native = store.native
   const win = async (f: 'minimize' | 'toggleMaximize' | 'close') => { const { getCurrentWindow } = await import('@tauri-apps/api/window'); await getCurrentWindow()[f]() }
@@ -11,6 +11,7 @@
   </div>
   <button class="search" onclick={() => (store.palette = true)}><Search size={16} /><span class="cut">Search all vaults</span><kbd>Ctrl K</kbd></button>
   <div class="right">
+    {#if store.update}<button class="new" onclick={() => (store.dialog = { kind: 'update' })}><Download size={15} />Update to {store.update.version}</button>{/if}
     <button class="icon" title="Generator (Ctrl+G)" aria-label="Generator" onclick={() => (store.dialog = { kind: 'generator' })}><WandSparkles size={17} /></button>
     <button class="icon" title="Sync all vaults" aria-label="Sync all vaults" onclick={() => store.sync()}><span class:spin={store.syncing.length}><RefreshCw size={17} /></span></button>
     <button class="icon" title="Lock all vaults (Ctrl+L)" aria-label="Lock all vaults" onclick={() => store.lockAll()}><Lock size={17} /></button>
@@ -33,6 +34,7 @@
   .search:hover { background: #2f4899; }
   .search span { flex: 1; } kbd { font: inherit; font-size: 12px; color: var(--shell-mut); white-space: nowrap; }
   .right { flex: 1; justify-content: flex-end; display: flex; align-items: center; gap: 2px; }
+  .new { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px; margin-right: 6px; border-radius: 6px; background: var(--here); color: var(--here-fg); font-size: 13px; font-weight: 650; white-space: nowrap; } .new:hover { background: #fff; }
   .gap { width: 14px; } .icon.close:hover { background: #c4161f; }
   .nav { display: none; }
   .spin { display: grid; animation: spin .9s linear infinite; } @keyframes spin { to { transform: rotate(360deg) } }

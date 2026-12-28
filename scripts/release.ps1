@@ -15,7 +15,9 @@ Build $rbwDir 'rbw'; Build "$root/agent-cli" 'agent'; Build "$root/passkey-helpe
 foreach ($d in 'rbw', 'agent', 'passkeys') { New-Item -ItemType Directory -Force "$root/src-tauri/$d" | Out-Null }
 Copy-Item "$Out/build-rbw/release/rbw.exe", "$Out/build-rbw/release/rbw-agent.exe", "$rbwDir/LICENSE" "$root/src-tauri/rbw"
 Copy-Item "$Out/build-agent/release/vault-agent.exe", "$root/agent-cli/provider.lua" "$root/src-tauri/agent"
-Copy-Item "$Out/build-passkeys/release/vault-passkeys.exe", "$root/passkey-helper/package/*" "$root/src-tauri/passkeys"
+# package/AppxManifest.xml is a template: the build writes the filled one beside the program
+Copy-Item "$Out/build-passkeys/release/vault-passkeys.exe", "$root/passkey-helper/package/logo.*" "$root/src-tauri/passkeys"
+Copy-Item "$Out/build-passkeys/release/AppxManifest.xml" "$root/src-tauri/passkeys"
 $env:CARGO_TARGET_DIR = "$Out/build-app"; Push-Location $root; try { pnpm tauri build --no-bundle } finally { Pop-Location }
 
 function Pack($name, $files) {
@@ -27,6 +29,7 @@ function Pack($name, $files) {
         if ($text -match "Users[\\/]+$([regex]::Escape($user))") { throw "$($f.Name) holds a path from this computer." }
         if ($text -match 'VCRUNTIME\d+\.dll') { throw "$($f.Name) needs the Visual C++ runtime." }
     }
+    foreach ($f in Get-ChildItem -Recurse $stage -Filter *.xml) { if ((Get-Content -Raw $f.FullName) -cmatch '\{[A-Z]+\}') { throw "$($f.Name) is an unfilled template." } }
     $zip = "$Out/$name-windows-x64.zip"; if (Test-Path $zip) { Remove-Item $zip }
     Compress-Archive "$stage/*" $zip
     "$zip  $((Get-Item $zip).Length)  $((Get-FileHash $zip).Hash.ToLower())"

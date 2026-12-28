@@ -20,6 +20,31 @@ pub struct Account {
     #[serde(default = "official")]
     pub engine: String,
 }
+/// The server a person typed, in the one way we store it, or what is wrong with it.
+pub fn server(typed: &str) -> Result<String> {
+    let t = typed.trim().trim_end_matches('/');
+    if ["bitwarden.com", "bitwarden.eu"].contains(&t) { return Ok(t.into()) }
+    let u = tauri::Url::parse(&if t.contains("://") { t.to_string() } else { format!("https://{t}") }).map_err(|_| "Enter your server's address, like https://vault.example.com.")?;
+    if !["https", "http"].contains(&u.scheme()) || u.host_str().is_none() || u.query().is_some() || u.fragment().is_some() || !u.username().is_empty() || u.password().is_some() {
+        return Err("Enter your server's address, like https://vault.example.com.".into());
+    }
+    if u.scheme() == "http" && !crate::agents::net::local(&u) { return Err("Your server's address has to start with https, so nobody on the network can read along.".into()) }
+    match u.host_str() {
+        Some("vault.bitwarden.com" | "bitwarden.com") => return Ok("bitwarden.com".into()),
+        Some("vault.bitwarden.eu" | "bitwarden.eu") => return Ok("bitwarden.eu".into()),
+        _ => {}
+    }
+    Ok(u.as_str().trim_end_matches('/').into())
+}
+#[cfg(test)]
+#[test]
+fn servers_are_written_one_way() {
+    assert_eq!(server(" vault.example.com/ ").unwrap(), "https://vault.example.com");
+    assert_eq!(server("https://Home.example:8443/bw/").unwrap(), "https://home.example:8443/bw");
+    assert_eq!(server("https://vault.bitwarden.eu").unwrap(), "bitwarden.eu");
+    assert_eq!(server("http://localhost:8080").unwrap(), "http://localhost:8080");
+    for bad in ["http://vault.example.com", "ftp://x.example", "", "https://u:p@x.example", "https://x.example/?a=1", "file:///c:/x"] { assert!(server(bad).is_err(), "{bad}"); }
+}
 /// Accounts saved before there was a choice.
 fn official() -> String {
     "bw".into()
@@ -76,6 +101,14 @@ pub trait Backend: Send + Sync {
     fn ready(&self) -> Result<String>;
     /// Unlocks, signing in first if this account has not been used here before.
     fn unlock(&self, a: &Account, password: &Secret, method: Option<u8>) -> Result<Step>;
+    /// The key that opens the vault without the password. Only for a person who just gave the password.
+    fn key(&self, _: &Account, _password: &Secret) -> Result<Secret> {
+        Err("This only works for vaults that open with rbw. You can switch in Settings.".into())
+    }
+    /// Unlocks with that key, on a computer that is already signed in.
+    fn open_key(&self, _: &Account, _key: &Secret) -> Result<Step> {
+        Err("This only works for vaults that open with rbw. You can switch in Settings.".into())
+    }
     /// Answers the code that `unlock` asked for.
     fn answer(&self, a: &Account, code: &str) -> Result<Step>;
     fn cancel(&self, a: &Account);

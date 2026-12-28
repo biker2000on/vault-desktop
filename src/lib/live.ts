@@ -36,7 +36,11 @@ export interface Health { weak: (At & { score: number })[]; reused: At[][]; open
 export interface Preview { source: string; sealed: boolean; total: number; doubles: number; unsure: number; folders: number; left: number }
 export type ExportKind = 'protected' | 'json' | 'csv'
 export type AliasService = 'addy' | 'simplelogin' | 'duck' | 'relay' | 'forwardemail' | 'fastmail'
-export interface BrowserState { on: boolean; folder: string; browsers: { id: string; name: string; at: number }[] }
+export interface BrowserState { on: boolean; folder: string; firefoxFolder: string; browsers: { id: string; name: string; at: number }[] }
+/** Logins that look like the same one, the best to keep first. */
+export interface Twins { acc: string; items: string[]; same: boolean; clash: string | null }
+export interface Newer { version: string; url: string; scoop: boolean }
+export type Typed = 'username' | 'password' | 'totp' | 'login'
 export interface Boot { accounts: Account[]; engines: EngineInfo[] }
 
 const account = (a: RawAccount): Account => ({ ...a, locked: true, synced: 0 })
@@ -112,7 +116,22 @@ export const live = {
   browserState: () => invoke<BrowserState>('browser_state'),
   browserSet: (on: boolean) => invoke<void>('browser_set', { on }),
   browserForget: (id: string) => invoke<void>('browser_forget', { id }),
-  browserFolder: () => invoke<void>('browser_folder'),
+  browserFolder: (firefox: boolean) => invoke<void>('browser_folder', { firefox }),
+  /** Types a value where the person clicks next. False when they pressed Esc or took too long. */
+  typeAtClick: (i: Item, what: Typed, plain: boolean) => invoke<boolean>('type_at_click', { ...at(i), what, plain }),
+  /** The vaults that open with Windows Hello. */
+  helloState: () => invoke<string[]>('hello_state'),
+  /** With a password it is turned on, with null it is turned off. */
+  helloSet: (id: string, password: string | null) => invoke<void>('hello_set', { id, password }),
+  helloUnlock: async (id: string) => reply(id, await invoke<RawReply>('hello_unlock', { id })),
+  /** The shortcut that opens the search box over other apps, or null for none. */
+  quickSet: (keys: string | null) => invoke<void>('quick_set', { keys }),
+  onQuickUsed: (f: () => void) => listen('used', f),
+  onQuickShow: (f: (item: string) => void) => listen<{ acc: string; item: string }>('show', (e) => f(`${e.payload.acc}:${e.payload.item}`)),
+  onOpened: (f: (acc: string, vault: Vault) => void) => listen<{ acc: string; vault: View }>('opened', (e) => f(e.payload.acc, toVault(e.payload.acc, e.payload.vault))),
+  updateCheck: () => invoke<Newer | null>('update_check'),
+  dupes: () => invoke<Twins[]>('dupes_find'),
+  dupesMerge: async (id: string, keep: string, others: string[]) => changed(id, await invoke<RawChange>('dupes_merge', { id, keep, others })),
   passkeysState: () => invoke<PasskeyState>('passkeys_state'),
   passkeysSet: (on: boolean) => invoke<PasskeyState>('passkeys_set', { on }),
   passkeysSettings: () => invoke<void>('passkeys_settings'),

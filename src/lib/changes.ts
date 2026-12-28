@@ -8,14 +8,14 @@ export type Op =
   | { op: 'move'; ids: string[]; folder: string | null }
   | { op: 'collections'; org: string; ids: string[]; add: string[]; remove: string[] }
   | { op: 'favorite'; ids: string[]; on: boolean }
-  | { op: 'trash' | 'restore' | 'purge'; ids: string[] }
+  | { op: 'trash' | 'restore' | 'purge' | 'archive' | 'unarchive'; ids: string[] }
   | { op: 'share'; ids: string[]; org: string; cols: string[] }
   | { op: 'addCollection'; ref: string; org: string; path: string; like: string | null }
   | { op: 'renameCollections'; org: string; changes: { id: string; path: string }[] }
   | { op: 'removeCollections'; org: string; ids: string[] }
   | { op: 'removeSends'; ids: string[] }
 
-export type Spot = Pick<Item, 'folder' | 'cols' | 'fav' | 'deleted'>
+export type Spot = Pick<Item, 'folder' | 'cols' | 'fav' | 'deleted' | 'archived'>
 /** One vault's changes: each entry holds the state before and after, or null where it did not exist. */
 export interface Patch {
   acc: string
@@ -24,9 +24,9 @@ export interface Patch {
 }
 export interface Snap { places: Place[]; items: Map<string, { acc: string; org: string | null; spot: Spot }> }
 
-const spot = (i: Item): Spot => ({ folder: i.folder, cols: [...i.cols], fav: i.fav, deleted: i.deleted })
+const spot = (i: Item): Spot => ({ folder: i.folder, cols: [...i.cols], fav: i.fav, deleted: i.deleted, archived: !!i.archived })
 export const snap = (places: Place[], items: Item[]): Snap => ({ places: places.map((p) => ({ ...p })), items: new Map(items.map((i) => [i.id, { acc: i.acc, org: i.org, spot: spot(i) }])) })
-const same = (a: Spot, b: Spot) => a.folder === b.folder && a.fav === b.fav && !a.deleted === !b.deleted && a.cols.length === b.cols.length && a.cols.every((c) => b.cols.includes(c))
+const same = (a: Spot, b: Spot) => a.folder === b.folder && a.fav === b.fav && !a.deleted === !b.deleted && !a.archived === !b.archived && a.cols.length === b.cols.length && a.cols.every((c) => b.cols.includes(c))
 
 /** `accOf` finds the vault behind an organization's collection. Folders belong to a vault directly. */
 export function compare(a: Snap, b: Snap, accOf: (p: Place) => string = (p) => p.owner): Patch[] {
@@ -63,6 +63,8 @@ export function toOps(p: Patch): Op[] {
   for (const o of orgs(renamed)) ops.push({ op: 'renameCollections', org: raw(o), changes: names(renamed.filter((x) => x.after!.owner === o)) })
   const flip = (on: boolean) => group((x) => (!x.before.deleted === !x.after.deleted || !!x.after.deleted !== on ? undefined : on))
   for (const g of flip(false)) ops.push({ op: 'restore', ids: g.ids })
+  // Undo steps made from a move say nothing about the archive.
+  for (const g of group((x) => (x.after.archived === undefined || x.before.archived === undefined || x.before.archived === x.after.archived ? undefined : x.after.archived))) ops.push({ op: g.key ? 'archive' : 'unarchive', ids: g.ids })
   // Marking a favorite also sends the item's old folder, so it goes before any move.
   for (const g of group((x) => (x.before.fav === x.after.fav ? undefined : x.after.fav))) ops.push({ op: 'favorite', ids: g.ids, on: g.key })
   for (const g of group((x) => (x.before.folder === x.after.folder ? undefined : { f: x.after.folder }))) ops.push({ op: 'move', ids: g.ids, folder: g.key.f && raw(g.key.f) })

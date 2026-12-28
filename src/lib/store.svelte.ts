@@ -3,7 +3,7 @@ import { buildTree, join, leaf, parent, planMove, within, type Node, type Plan }
 import { parseQuery, score, type Doc } from './search'
 import { totp } from './totp'
 import { webUrl } from './web'
-import { HELD, live, native, type AgentPrompt, type AgentSide, type AgentState, type EngineInfo, type Pair, type PairReport, type PairSide, type PasskeyPrompt, type Reply, type Vault } from './live'
+import { HELD, live, native, type AgentPrompt, type AgentSide, type AgentState, type EngineInfo, type Pair, type PairReport, type PairSide, type PasskeyPrompt, type Reply, type Vault, type Newer, type Typed } from './live'
 import { compare, invert, relabel, snap, toOps, type Op, type Patch, type Snap } from './changes'
 import { derive, type Account, type Engine, type Item, type ItemType, type Org, type Place, type Scope, type Send, type SendDraft } from './types'
 
@@ -18,7 +18,7 @@ export type Dialog =
   | { kind: 'movePlace'; place: 'folder' | 'col'; owner: string; path: string }
   | { kind: 'purge'; ids: string[] }
   | { kind: 'discard'; next: () => void }
-  | { kind: 'addAccount' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'generator' } | { kind: 'pairs' } | { kind: 'agents' } | { kind: 'sends' } | { kind: 'health' } | { kind: 'portable' } | { kind: 'browser' } | { kind: 'agentSetup'; item: Item } | { kind: 'pair'; from: Place }
+  | { kind: 'addAccount' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'generator' } | { kind: 'pairs' } | { kind: 'agents' } | { kind: 'sends' } | { kind: 'health' } | { kind: 'portable' } | { kind: 'browser' } | { kind: 'dupes' } | { kind: 'update' } | { kind: 'hello'; acc: string } | { kind: 'agentSetup'; item: Item } | { kind: 'pair'; from: Place }
 export interface TreeEdit { mode: 'new' | 'rename'; place: 'folder' | 'col'; owner: string; path: string }
 export type Drag = { kind: 'items'; ids: string[] } | { kind: 'place'; place: 'folder' | 'col'; owner: string; path: string }
 
@@ -74,7 +74,12 @@ class Store {
   narrowNav = $state(false)
   toast = $state<{ id: number; text: string; undo?: boolean; until?: number } | null>(null)
   syncing = $state<string[]>([])
-  prefs = $state({ theme: 'system' as 'system' | 'light' | 'dark', compact: false, clearAfter: 30, lockAfter: 15, tray: true, side: 292, detail: 420 })
+  prefs = $state({ theme: 'system' as 'system' | 'light' | 'dark', compact: false, clearAfter: 30, lockAfter: 15, tray: true, quick: 'Ctrl+Shift+Space' as string | null, typeAs: 'keys' as 'keys' | 'text', updates: true, side: 292, detail: 420 })
+  /** Vaults that open with Windows Hello. */
+  hello = $state<string[]>([])
+  update = $state<Newer | null>(null)
+  /** Goes up when the search box over other apps was used, which counts as using this one. */
+  used = $state(0)
   pairs = $state<Pair[]>([])
   /** The pair being synced now. */
   pairing = $state<string | null>(null)
@@ -91,7 +96,14 @@ class Store {
     if (!this.real || this.booted) return
     try { const b = await live.boot(); this.accounts = b.accounts; this.engines = b.engines } catch (e) { this.problem = String(e) }
     this.booted = true
+    void this.setQuick(this.prefs.quick, true)
+    void this.lookForUpdate()
+    setInterval(() => void this.lookForUpdate(), 24 * 3600_000)
     try {
+      this.hello = await live.helloState()
+      await live.onQuickUsed(() => this.used++)
+      await live.onQuickShow((id) => { const i = this.itemById.get(id); this.dialog = null; this.palette = false; if (i) this.showItem(i) })
+      await live.onOpened((acc, vault) => { if (this.accounts.some((a) => a.id === acc)) { this.used++; this.fill(acc, vault); this.unlock(acc); void this.sync([acc], true) } })
       await live.onPasskey((p) => { this.passkey = p; if (p) this.menu = null })
       await live.onNews((text, acc, vault, pair) => {
         if (acc && vault && this.accounts.some((a) => a.id === acc && !a.locked)) this.fill(acc, vault, pair)
@@ -128,6 +140,35 @@ class Store {
     this.lock(id)
     try { await live.setEngine(id, engine); this.acc(id).engine = engine; this.say(`${this.acc(id).name} now uses ${engine}. Unlock it again.`) } catch (e) { this.say(String(e)) }
   }
+  /** Returns why the shortcut can't be used, if it can't. */
+  async setQuick(keys: string | null, quiet = false): Promise<string | null> {
+    let bad: string | null = null
+    try { await live.quickSet(keys) } catch (e) { bad = String(e); if (quiet) this.say(`Quick search: ${bad}`) }
+    if (!quiet && !bad) { this.prefs.quick = keys; this.savePrefs() }
+    else if (!quiet) void live.quickSet(this.prefs.quick).catch(() => {})
+    return bad
+  }
+  async lookForUpdate() { if (!this.real || !this.prefs.updates) { this.update = null; return } try { this.update = await live.updateCheck() } catch { /* offline, so the next day will do */ } }
+  /** Turns opening with Windows Hello on or, without a password, off. Returns why it failed, if it did. */
+  async setHello(acc: string, password: string | null): Promise<string | null> {
+    try { await live.helloSet(acc, password); return null } catch (e) { return String(e) } finally { this.hello = await live.helloState() }
+  }
+  /** Minimizes this window and types where the person clicks next. */
+  async typeAtClick(i: Item, what: Typed) {
+    try { this.say((await live.typeAtClick(i, what, this.prefs.typeAs === 'text')) ? 'Typed' : 'Nothing was typed') } catch (e) { this.say(String(e)) }
+  }
+  typeMenu(x: number, y: number, i: Item) { this.menu = { x, y, entries: this.typeEntries(i) } }
+  typeEntries(i: Item): MenuEntry[] {
+    const d = i.data, one = (label: string, what: Typed, ok: boolean) => ({ label, disabled: !ok, run: () => void this.typeAtClick(i, what) })
+    return [one('Type password where I click', 'password', !!d.password), one('Type username, Tab, password', 'login', !!d.password && !!d.username), one('Type username', 'username', !!d.username), one('Type one-time code', 'totp', !!d.totp)]
+  }
+  canType = (i: Item) => this.real && i.type === 'login' && !i.deleted && (!i.reprompt || !!i.opened)
+  /** Puts what the others know into one login, and the others in the trash. Returns why it failed, if it did. */
+  async merge(acc: string, keep: string, others: string[]): Promise<string | null> {
+    if (this.blocked([acc])) return 'Wait until the last change is saved.'
+    const x = await this.act(acc, () => live.dupesMerge(acc, keep, others), true)
+    return typeof x === 'string' ? x : null
+  }
   savePrefs() { if (native) void live.stayInTray(this.prefs.tray); localStorage.setItem(PREFS, JSON.stringify($state.snapshot(this.prefs))) }
 
   // ---------- lookups
@@ -142,7 +183,7 @@ class Store {
 
   /** Items in unlocked vaults only. A locked vault contributes nothing anywhere. */
   readable = $derived.by(() => { const ok = new Set(this.unlocked.map((a) => a.id)); return this.items.filter((i) => ok.has(i.acc)) })
-  live = $derived(this.readable.filter((i) => !i.deleted))
+  live = $derived(this.readable.filter((i) => !i.deleted && !i.archived))
 
   wherePaths(i: Item): string[] {
     const out: string[] = []
@@ -179,6 +220,7 @@ class Store {
       seen.forEach(add)
     }
     m.set('all', this.live.length)
+    m.set('archive', this.readable.filter((i) => i.archived && !i.deleted).length)
     m.set('trash', this.readable.filter((i) => i.deleted).length)
     return m
   })
@@ -188,6 +230,8 @@ class Store {
   inScope(i: Item, sc: Scope, deep = true): boolean {
     if (sc.kind === 'trash') return !!i.deleted
     if (i.deleted) return false
+    if (sc.kind === 'archive') return !!i.archived
+    if (i.archived) return false
     switch (sc.kind) {
       case 'all': return true
       case 'fav': return i.fav
@@ -211,6 +255,7 @@ class Store {
       case 'all': return 'All vaults'
       case 'fav': return 'Favorites'
       case 'trash': return 'Trash'
+      case 'archive': return 'Archive'
       case 'vault': return this.acc(sc.acc).name
       case 'nofolder': return 'No folder'
       case 'org': return this.org(sc.org).name
@@ -229,7 +274,7 @@ class Store {
       const parts = sc.path.split('/')
       parts.forEach((_, n) => push({ ...sc, path: parts.slice(0, n + 1).join('/') }))
     }
-    if (sc.kind === 'fav' || sc.kind === 'trash' || sc.kind === 'nofolder') push(sc)
+    if (sc.kind === 'fav' || sc.kind === 'trash' || sc.kind === 'archive' || sc.kind === 'nofolder') push(sc)
     return out
   }
   stops = $derived(this.route(this.scope))
@@ -327,7 +372,7 @@ class Store {
   showItem(i: Item) {
     const p = this.placeById.get(i.folder ?? i.cols[0] ?? '')
     this.guard(() => {
-      this.go(i.deleted ? { kind: 'trash' } : p ? { kind: 'place', place: p.kind, owner: p.owner, path: p.path } : { kind: 'vault', acc: i.acc })
+      this.go(i.deleted ? { kind: 'trash' } : i.archived ? { kind: 'archive' } : p ? { kind: 'place', place: p.kind, owner: p.owner, path: p.path } : { kind: 'vault', acc: i.acc })
       this.active = i.id; this.anchor = i.id
     })
   }
@@ -570,6 +615,16 @@ class Store {
     if (this.blocked(this.accsOf(ids))) return
     const on = !ids.every((id) => this.itemById.get(id)?.fav)
     this.commit(`${this.label(ids)} ${on ? 'added to' : 'removed from'} favorites`, () => this.each(ids, (i) => (i.fav = on)))
+  }
+  /** Archived items stay in the vault but out of every list and search except their own. */
+  archive(ids: string[], on: boolean) {
+    if (this.blocked(this.accsOf(ids))) return
+    const at = this.results.findIndex((i) => i.id === ids[0])
+    this.guard(() => {
+      this.commit(`${this.label(ids)} ${on ? 'archived' : 'moved out of the archive'}`, () => this.each(ids, (i) => (i.archived = on)))
+      this.sel = []
+      this.active = this.results[Math.min(at, this.results.length - 1)]?.id ?? null
+    })
   }
   trash(ids: string[]) {
     if (this.blocked(this.accsOf(ids))) return

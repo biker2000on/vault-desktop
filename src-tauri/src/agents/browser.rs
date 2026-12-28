@@ -11,18 +11,22 @@ use sha2::{Digest, Sha256};
 use tauri::Url;
 
 /// Fixed by the public key in the extension's manifest.
+/// Firefox names an extension itself instead.
+const FOX: &str = "vault-desktop@biker2000on.github.io";
+const FOX_MANIFEST: &[u8] = include_bytes!("../../../browser-extension/manifest.firefox.json");
 const ID: &str = include_str!("../../../browser-extension/id.txt");
 const HOST: &str = "com.vaultdesktop.fill";
-const FILES: [(&str, &[u8]); 7] = [
+const FILES: [(&str, &[u8]); 8] = [
     ("manifest.json", include_bytes!("../../../browser-extension/manifest.json")),
     ("worker.js", include_bytes!("../../../browser-extension/worker.js")),
     ("fill.js", include_bytes!("../../../browser-extension/fill.js")),
+    ("watch.js", include_bytes!("../../../browser-extension/watch.js")),
     ("popup.html", include_bytes!("../../../browser-extension/popup.html")),
     ("popup.css", include_bytes!("../../../browser-extension/popup.css")),
     ("popup.js", include_bytes!("../../../browser-extension/popup.js")),
     ("icon.png", include_bytes!("../../../browser-extension/icon.png")),
 ];
-const BROWSERS: [(&str, &str); 4] = [("chrome", "Chrome"), ("msedge", "Edge"), ("brave", "Brave"), ("vivaldi", "Vivaldi")];
+const BROWSERS: [(&str, &str); 5] = [("chrome", "Chrome"), ("msedge", "Edge"), ("brave", "Brave"), ("vivaldi", "Vivaldi"), ("firefox", "Firefox")];
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Paired {
@@ -30,6 +34,12 @@ pub struct Paired {
     name: String,
     at: u64,
     print: String,
+}
+/// Whether a browser was started so that another program can drive it. Windows programs take `-x`, `--x` and `/x` alike.
+fn steered(args: &[String], vars: &[String]) -> bool {
+    const FLAGS: [&str; 7] = ["remote-debugging", "remote-allow", "headless", "enable-automation", "marionette", "juggler", "start-debugger-server"];
+    let flag = |x: &String| { let l = x.to_lowercase(); let name = l.trim_start_matches(['-', '/']); name.len() < l.len() && FLAGS.iter().any(|f| name.starts_with(f)) };
+    args.iter().any(flag) || vars.iter().any(|v| ["MOZ_MARIONETTE", "MOZ_HEADLESS", "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS"].contains(&v.as_str()))
 }
 fn print(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
@@ -66,10 +76,10 @@ fn answer(core: &Arc<Core>, f: &File, q: &Value) -> Result<Value> {
     let (pid, exe) = up.iter().skip(1).find(|p| p.1 != "cmd").cloned().unwrap_or_default();
     let test = cfg!(debug_assertions) && std::env::var("VAULT_DESKTOP_STEERED").is_ok_and(|f| fs::exists(f).unwrap_or(false));
     let name = BROWSERS.iter().find(|b| b.0 == exe).map(|b| b.1).ok_or("Only a browser can ask for this.")?;
-    if !test && fnox::about(pid).is_none_or(|a| a.args.iter().any(|x| x.starts_with("--remote-debugging") || x.starts_with("--headless") || x == "--enable-automation")) {
+    if !test && fnox::about(pid).is_none_or(|a| steered(&a.args, &a.vars)) {
         return Err("Another program controls this browser, so nothing is filled here.".into());
     }
-    if q["origin"] != format!("chrome-extension://{}/", ID.trim()) { return Err("Only the Vault Desktop extension can ask for this.".into()) }
+    if q["origin"] != if exe == "firefox" { FOX.into() } else { format!("chrome-extension://{}/", ID.trim()) } { return Err("Only the Vault Desktop extension can ask for this.".into()) }
     let m = &q["msg"];
     let text = |k: &str| m[k].as_str().unwrap_or_default();
     if m["do"] == "connect" { return pair(core, f, name) }
@@ -100,6 +110,43 @@ fn answer(core: &Arc<Core>, f: &File, q: &Value) -> Result<Value> {
                 Ok(json!({ "username": l.user, "password": l.password, "code": code }))
             })
         }
+        "offer" => {
+            let (user, password) = (text("username").trim(), text("password"));
+            if password.is_empty() { return Ok(json!({ "state": "same" })) }
+            let (mut items, mut vaults, mut locked) = (vec![], vec![], vec![]);
+            let writable = core.writable();
+            for a in &accounts {
+                let seen = core.peek(&a.id, |v| {
+                    let on: Vec<_> = v.items.iter().filter_map(|i| i.login().filter(|l| matches(l, &page)).map(|l| (i, l))).collect();
+                    let mine = |l: &Login| l.user.trim().eq_ignore_ascii_case(user) || user.is_empty();
+                    if on.iter().any(|(_, l)| mine(l) && !l.closed && l.password == password) { return Ok(true) }
+                    if writable.contains(&a.id) {
+                        vaults.push(json!({ "id": a.id, "name": a.name }));
+                        items.extend(on.iter().filter(|(i, l)| mine(l) && !l.closed && i.new_password("").is_ok()).map(|(i, l)| json!({ "ref": format!("{}:{}", a.id, i.id), "name": l.name, "username": l.user, "vault": a.name })));
+                    }
+                    Ok(false)
+                });
+                match seen { Ok(true) => return Ok(json!({ "state": "same" })), Ok(false) => {} Err(_) => locked.push(a.name.clone()) }
+            }
+            Ok(json!({ "state": "new", "items": items, "vaults": vaults, "locked": locked, "site": page.host_str() }))
+        }
+        "save" => {
+            let (user, password) = (text("username").trim(), text("password"));
+            if password.is_empty() || password.len() > 5000 || user.len() > 1000 { return Err("There is no password to save.".into()) }
+            let (acc, ops) = if let Some((acc, item)) = text("ref").split_once(':') {
+                (acc, core.peek(acc, |v| {
+                    let i = v.item(item)?;
+                    i.login().filter(|l| matches(l, &page)).ok_or("That login isn't saved for this website.")?;
+                    i.new_password(password)
+                })?)
+            } else {
+                let acc = text("acc");
+                if !core.writable().iter().any(|a| a == acc) { return Err("Logins can't be saved in that vault.".into()) }
+                let name = page.host_str().unwrap_or_default().trim_start_matches("www.");
+                (acc, json!([{ "op": "create", "ref": "new", "folder": null, "org": null, "cols": [], "item": { "type": 1, "name": name, "notes": "", "favorite": false, "fields": [], "login": { "username": user, "password": password, "uris": [{ "uri": page.origin().ascii_serialization() }] } } }]))
+            };
+            match core.change_told(acc, &ops)? { None => Ok(json!({ "ok": true })), Some(e) => Err(e) }
+        }
         _ => Err("This version of Vault Desktop can't do that.".into()),
     }
 }
@@ -124,26 +171,30 @@ impl Agents {
     fn raise(&self) {
         if let Some(f) = self.up.lock().unwrap().as_ref() { f() }
     }
-    fn extension(&self) -> PathBuf {
-        self.dir.join("browser-extension")
+    fn extension(&self, fox: bool) -> PathBuf {
+        self.dir.join(if fox { "browser-extension-firefox" } else { "browser-extension" })
     }
     /// Puts the extension where the browser loads it from, and tells browsers how to reach us.
     pub(super) fn install(&self) -> Result<()> {
-        let to = self.extension();
         let bad = |e: std::io::Error| format!("The browser extension could not be saved: {e}");
-        fs::create_dir_all(&to).map_err(bad)?;
-        for (n, b) in FILES {
-            if fs::read(to.join(n)).ok().as_deref() != Some(b) { fs::write(to.join(n), b).map_err(bad)? }
+        for fox in [false, true] {
+            let to = self.extension(fox);
+            fs::create_dir_all(&to).map_err(bad)?;
+            for (n, b) in FILES {
+                let b = if fox && n == "manifest.json" { FOX_MANIFEST } else { b };
+                if fs::read(to.join(n)).ok().as_deref() != Some(b) { fs::write(to.join(n), b).map_err(bad)? }
+            }
+            let host = self.dir.join(if fox { "browser-host-firefox.json" } else { "browser-host.json" });
+            let mut what = json!({ "name": HOST, "description": "Vault Desktop", "path": lasting(self.helper.clone()), "type": "stdio" });
+            if fox { what["allowed_extensions"] = json!([FOX]) } else { what["allowed_origins"] = json!([format!("chrome-extension://{}/", ID.trim())]) }
+            fs::write(&host, serde_json::to_vec_pretty(&what).map_err(|e| e.to_string())?).map_err(bad)?;
+            for k in places().iter().filter(|k| k.contains("Mozilla") == fox) { key(k)?.set_string("", host.to_string_lossy()).map_err(|e| format!("Windows did not save the setting: {}", e.message()))? }
         }
-        let host = self.dir.join("browser-host.json");
-        let what = json!({ "name": HOST, "description": "Vault Desktop", "path": lasting(self.helper.clone()), "type": "stdio", "allowed_origins": [format!("chrome-extension://{}/", ID.trim())] });
-        fs::write(&host, serde_json::to_vec_pretty(&what).map_err(|e| e.to_string())?).map_err(bad)?;
-        for k in places() { key(&k)?.set_string("", host.to_string_lossy()).map_err(|e| format!("Windows did not save the setting: {}", e.message()))? }
         Ok(())
     }
 }
 fn places() -> Vec<String> {
-    let mut l = vec!["Google\\Chrome", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser"];
+    let mut l = vec!["Google\\Chrome", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser", "Mozilla"];
     if cfg!(debug_assertions) { l.extend(["Chromium", "Google\\Chrome for Testing"]) }
     l.iter().map(|b| format!(r"Software\{b}\NativeMessagingHosts\{HOST}")).collect()
 }
@@ -151,7 +202,7 @@ fn places() -> Vec<String> {
 #[tauri::command]
 pub fn browser_state(app: App<'_>) -> Value {
     let s = app.agents.saved.lock().unwrap();
-    json!({ "on": s.browser, "folder": app.agents.extension(), "browsers": s.browsers.iter().map(|b| json!({ "id": b.id, "name": b.name, "at": b.at })).collect::<Vec<_>>() })
+    json!({ "on": s.browser, "folder": app.agents.extension(false), "firefoxFolder": app.agents.extension(true), "browsers": s.browsers.iter().map(|b| json!({ "id": b.id, "name": b.name, "at": b.at })).collect::<Vec<_>>() })
 }
 #[tauri::command]
 pub async fn browser_set(app: App<'_>, on: bool) -> Result<()> {
@@ -180,10 +231,19 @@ pub fn browser_forget(app: App<'_>, id: String) -> Result<()> {
 }
 /// Shows the extension's folder, which the person has to give to the browser.
 #[tauri::command]
-pub fn browser_folder(app: App<'_>) -> Result<()> {
-    std::process::Command::new("explorer.exe").arg(app.agents.extension()).spawn().map(|_| ()).map_err(|e| e.to_string())
+pub fn browser_folder(app: App<'_>, firefox: bool) -> Result<()> {
+    std::process::Command::new("explorer.exe").arg(app.agents.extension(firefox)).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
+#[test]
+fn a_steered_browser_is_noticed() {
+    let l = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    for a in ["--remote-debugging-port=9", "-remote-debugging-pipe", "/Remote-Debugging-Port=9", "/marionette", "-juggler-pipe", "--headless=new"] { assert!(steered(&l(&[a]), &[]), "{a}"); }
+    assert!(steered(&[], &l(&["MOZ_MARIONETTE"])));
+    assert!(!steered(&l(&["--profile-directory=Default", "https://a.example/headless", "--single-argument"]), &l(&["PATH"])));
+    assert!(fnox::about(std::process::id()).unwrap().vars.contains(&"PATH".to_string()));
+}
 #[cfg(test)]
 #[test]
 fn a_login_is_only_for_its_website() {
@@ -199,6 +259,8 @@ fn a_login_is_only_for_its_website() {
     no("https://a.github.io", None, "https://b.github.io/");
     no("https://bank.example", None, "http://bank.example/");
     no("https://192.168.1.1", None, "https://192.168.1.2/");
+    no("http://192.168.1.1", None, "http://10.0.1.1/");
+    no("https://[fe80::1]", None, "https://[fe80::2]/");
     no("androidapp://com.bank", None, "https://bank.com/");
     yes("https://a.example:8443", Some(1), "https://a.example:8443/x");
     no("https://a.example", Some(1), "https://b.a.example/");

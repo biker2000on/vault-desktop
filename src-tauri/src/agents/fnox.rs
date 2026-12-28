@@ -24,6 +24,8 @@ pub struct About {
     exe: PathBuf,
     pub args: Vec<String>,
     cwd: String,
+    /// The names of its environment variables, in capitals.
+    pub vars: Vec<String>,
 }
 /// How a program was started. Windows only keeps this in the program's own memory.
 pub fn about(pid: u32) -> Option<About> {
@@ -44,7 +46,11 @@ pub fn about(pid: u32) -> Option<About> {
             if list.is_null() { return None }
             let args = (1..n_args as usize).map(|n| (*list.add(n)).to_string().unwrap_or_default()).collect();
             LocalFree(Some(HLOCAL(list as _)));
-            Some(About { exe: PathBuf::from(String::from_utf16_lossy(&b[..n as usize])), args, cwd: text(own + 0x38)?.trim_end_matches('\\').into() })
+            let size = number(own + 0x3f0).filter(|n| *n <= 1 << 20)?;
+            let block = zeroize::Zeroizing::new(bytes(number(own + 0x80)?, size)?);
+            let wide = zeroize::Zeroizing::new(block.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<u16>>());
+            let vars = wide.split(|c| *c == 0).filter_map(|v| v.iter().position(|c| *c == b'=' as u16).filter(|n| *n > 0).map(|n| String::from_utf16_lossy(&v[..n]).to_uppercase())).collect();
+            Some(About { vars, exe: PathBuf::from(String::from_utf16_lossy(&b[..n as usize])), args, cwd: text(own + 0x38)?.trim_end_matches('\\').into() })
         };
         let r = read();
         let _ = CloseHandle(p);

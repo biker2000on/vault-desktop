@@ -82,6 +82,7 @@ impl Rbw {
                 let e = err.trim();
                 // "rbw open: what went wrong"
                 let e = e.strip_prefix("rbw ").and_then(|e| e.split_once(": ")).map_or(e, |x| x.1);
+                if e.contains("certificate") { return Err("Windows doesn't trust your server's certificate. Install its certificate authority in Windows, then try again.".into()) }
                 Err(if e.contains("agent is locked") || e.contains("agent not running") { SELF_LOCKED.into() } else { e.to_string() })
             }
         }
@@ -103,7 +104,8 @@ impl Rbw {
             return Ok(());
         }
         let eu = (a.server == "bitwarden.eu").then(|| "https://api.bitwarden.eu".to_string());
-        if let Some(url) = self.server.as_ref().map(|s| s.replace("{email}", &a.email)).or(eu) {
+        let own = a.server.contains("://").then(|| a.server.clone());
+        if let Some(url) = own.or(self.server.as_ref().map(|s| s.replace("{email}", &a.email))).or(eu) {
             self.run(a, &["config", "set", "base_url", &url], "")?;
         }
         self.run(a, &["config", "set", "lock_timeout", IDLE], "")?;
@@ -146,6 +148,15 @@ impl Backend for Rbw {
         self.cancel(a);
         self.set_up(a)?;
         self.open(a, Pending { password: password.clone(), kind: CodeKind::Twostep, method }, None)
+    }
+    fn key(&self, a: &Account, password: &Secret) -> Result<Secret> {
+        let mut r = self.json(a, &["key"], &Secret::new(serde_json::json!({ "password": password.as_str() }).to_string()))?;
+        match r["key"].take() { Value::String(k) => Ok(Secret::new(k)), _ => Err("rbw gave an answer the app could not read.".into()) }
+    }
+    fn open_key(&self, a: &Account, key: &Secret) -> Result<Step> {
+        self.cancel(a);
+        let r = self.json(a, &["open"], &Secret::new(serde_json::json!({ "key": key.as_str() }).to_string()))?;
+        if r["need"].is_null() { Ok(Step::Open(Secret::default())) } else { Err("Bitwarden wants you to sign in again. Type your master password.".into()) }
     }
     fn answer(&self, a: &Account, code: &str) -> Result<Step> {
         let code: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();

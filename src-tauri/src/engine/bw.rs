@@ -207,7 +207,7 @@ impl Bw {
 
     fn sign_in(&self, a: &Account, password: &Secret, method: Option<u8>) -> Result<Step> {
         let home = self.home(a);
-        self.run(&home, &["config", "server", &format!("https://vault.{}", a.server)], &[])?;
+        self.run(&home, &["config", "server", &if a.server.contains("://") { a.server.clone() } else { format!("https://vault.{}", a.server) }], &[])?;
         let m = method.map(|m| m.to_string());
         let mut args = vec!["login", a.email.as_str(), "--passwordenv", PW];
         if let Some(m) = &m {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { webUrl } from '../lib/web'
-  import { Check, Search, Plus, ArrowDown, ArrowUp, Copy, User, Clock3, Star, Users, X, FolderInput, Trash2, RotateCcw } from '@lucide/svelte'
+  import { Check, Search, Plus, ArrowDown, ArrowUp, Copy, User, Clock3, Star, Users, X, FolderInput, Trash2, RotateCcw, Archive, ArchiveRestore } from '@lucide/svelte'
   import { store, scopeKey, ago, s, type SortKey, type MenuEntry } from '../lib/store.svelte'
   import { TYPE_LABEL, type Item, type ItemType } from '../lib/types'
   import RouteBar from './RouteBar.svelte'
@@ -10,7 +10,8 @@
   let list: HTMLElement
   const name = $derived(store.scopeName(store.scope))
   const isTrash = $derived(store.scope.kind === 'trash')
-  const mixed = $derived(['all', 'fav', 'trash'].includes(store.scope.kind))
+  const isArchive = $derived(store.scope.kind === 'archive')
+  const mixed = $derived(['all', 'fav', 'trash', 'archive'].includes(store.scope.kind))
   const terms = $derived(store.parsed.terms)
   const hasSubs = $derived.by(() => { const c = store.scope; return c.kind === 'place' && store.places.some((p) => p.kind === c.place && p.owner === c.owner && p.path.startsWith(c.path + '/')) })
   const wider = $derived(store.searching && !store.results.length ? store.stops.slice(0, -1).reverse().map((x) => ({ ...x, n: store.countIn(x.scope) })).find((x) => x.n) : undefined)
@@ -52,14 +53,16 @@
       ? [{ label: 'Restore', run: () => store.restore(ids) }, { label: 'Delete forever', danger: true, sep: true, run: () => (store.dialog = { kind: 'purge', ids }) }]
       : [
         ...(one && i.type === 'login' ? [{ label: 'Copy password', keys: 'Ctrl+P', run: () => store.copyField(i, 'password') }, { label: 'Copy username', keys: 'Ctrl+U', run: () => store.copyField(i, 'username') }, { label: 'Copy one-time code', keys: 'Ctrl+Shift+C', disabled: !i.data.totp, run: () => store.copyField(i, 'totp') }, { label: 'Open website', keys: 'Ctrl+O', disabled: !i.uris.some(webUrl), run: () => store.visit(i) }] : []),
+        ...(one && store.canType(i) ? [{ ...store.typeEntries(i)[0], sep: true }, store.typeEntries(i)[1]] : []),
         ...(one ? [{ label: 'Edit', keys: 'Ctrl+E', sep: i.type === 'login', disabled: !store.canEdit(i), run: () => store.editItem(i) }, { label: 'Show in its folder', run: () => store.showItem(i) }] : []),
         ...(one && store.real && ['login', 'note'].includes(i.type) ? [{ label: 'Use as an MCP key', run: () => (store.dialog = { kind: 'agentSetup', item: i }) }, { label: 'Copy fnox reference', run: () => { void navigator.clipboard.writeText(i.id.slice(i.id.indexOf(':') + 1)); store.say(store.sharedWithAgents(i) ? 'fnox reference copied' : 'fnox reference copied. fnox can use it once you let agents use this item.') } }] : []),
         ...(store.real && agents.length ? [agents.every(store.agentsHaveItem) ? { label: 'Stop sharing with agents', run: () => store.shareItemsWithAgents(agents, false) } : { label: 'Let agents use this'.replace('this', one ? 'this' : 'these'), run: () => store.shareItemsWithAgents(agents.filter((x) => !store.agentsHaveItem(x)), true) }] : []),
         { label: moveWord, keys: 'Ctrl+M', run: () => store.askMove(ids) },
         { label: ids.every((x) => store.itemById.get(x)?.fav) ? 'Remove from favorites' : 'Add to favorites', run: () => store.favorite(ids) },
+        { label: isArchive ? 'Move out of the archive' : 'Archive', run: () => store.archive(ids, !isArchive) },
         { label: 'Move to trash', keys: 'Del', danger: true, sep: true, run: () => store.trash(ids) },
       ]
-    const writes = ['Edit', 'Delete forever', moveWord, 'Remove from favorites', 'Add to favorites', 'Move to trash', 'Restore']
+    const writes = ['Edit', 'Delete forever', moveWord, 'Remove from favorites', 'Add to favorites', 'Move to trash', 'Restore', 'Archive', 'Move out of the archive']
     const shown = entries.filter((x) => store.canWrite(i.acc) || !writes.includes(x.label))
     if (shown.length) store.menu = { x: e.clientX, y: e.clientY, entries: shown }
   }
@@ -75,7 +78,7 @@
 <section aria-label="Items">
   <div class="head">
     <div class="top"><h1 class="cut">{name}</h1><span class="mut num">{s(store.results.length, store.searching ? 'match' : 'item', store.searching ? 'matches' : 'items')}</span>
-      {#if !isTrash && store.unlocked.length && canAdd}<button class="btn primary" onclick={() => store.newItem()}><Plus size={16} />New item</button>{/if}</div>
+      {#if !isTrash && !isArchive && store.unlocked.length && canAdd}<button class="btn primary" onclick={() => store.newItem()}><Plus size={16} />New item</button>{/if}</div>
     <RouteBar />
     <div class="tools">
       <div class="find"><Search size={16} />
@@ -120,6 +123,7 @@
           {#if wider}<p>{s(wider.n, 'match', 'matches')} further up the route.</p><button class="btn primary" onclick={() => store.go(wider.scope, true)}>Search {wider.label}</button>
           {:else}<p>Nothing in any unlocked vault matches. Passwords and hidden fields are never searched.</p><button class="btn" onclick={() => { store.query = ''; store.type = '' }}>Clear search</button>{/if}
         {:else if isTrash}<h2>Trash is empty</h2><p>Items you delete wait here so you can restore them.</p>
+        {:else if isArchive}<h2>The archive is empty</h2><p>Archive logins you rarely use. They stay in your vault, but out of your lists, searches and browser filling. Bitwarden needs Premium for this.</p>
         {:else}<h2>{name} is empty</h2><p>{editable ? 'Drag items onto it in the sidebar, or add a new one here.' : 'Items added to it will show up here.'}</p>{#if editable}<button class="btn" onclick={() => store.newItem()}><Plus size={16} />New item</button>{/if}{/if}
       </div>
     {/each}
@@ -127,7 +131,7 @@
   {#if store.sel.length}
     <div class="bulk" role="toolbar" aria-label="Selected items"><b>{store.sel.length} selected</b>
       {#if isTrash}<button class="btn" onclick={() => store.restore(store.sel)}><RotateCcw size={15} />Restore</button><button class="btn danger" onclick={() => (store.dialog = { kind: 'purge', ids: store.sel })}><Trash2 size={15} />Delete forever</button>
-      {:else}<button class="btn primary" title="Ctrl+M" onclick={() => store.askMove(store.sel)}><FolderInput size={15} />{moveWord}</button><button class="btn" onclick={() => store.favorite(store.sel)}><Star size={15} />Favorite</button><button class="btn danger" onclick={() => store.trash(store.sel)}><Trash2 size={15} />Trash</button>{/if}
+      {:else}<button class="btn primary" title="Ctrl+M" onclick={() => store.askMove(store.sel)}><FolderInput size={15} />{moveWord}</button><button class="btn" onclick={() => store.favorite(store.sel)}><Star size={15} />Favorite</button><button class="btn" onclick={() => store.archive(store.sel, !isArchive)}>{#if isArchive}<ArchiveRestore size={15} />Unarchive{:else}<Archive size={15} />Archive{/if}</button><button class="btn danger" onclick={() => store.trash(store.sel)}><Trash2 size={15} />Trash</button>{/if}
       <button class="icon" aria-label="Clear selection" onclick={() => (store.sel = [])}><X size={16} /></button></div>
   {/if}
 </section>

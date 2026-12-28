@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Pencil, Star, FolderInput, Trash2, Copy, Eye, EyeOff, RotateCcw, ExternalLink, ArrowLeft, Download, Paperclip, LockOpen } from '@lucide/svelte'
+  import { Pencil, Star, FolderInput, Trash2, Copy, Eye, EyeOff, RotateCcw, ExternalLink, ArrowLeft, Download, Paperclip, LockOpen, Archive, ArchiveRestore, Keyboard } from '@lucide/svelte'
   import { store, ago, s } from '../lib/store.svelte'
   import { HELD, live } from '../lib/live'
   import { TYPE_FIELDS, TYPE_LABEL, type Item, type Scope } from '../lib/types'
@@ -64,6 +64,8 @@
       <button class="btn" disabled={!edit} title="Ctrl+E" onclick={() => store.editItem(item)}><Pencil size={15} />Edit</button>
       <button class="btn" title="Ctrl+M" onclick={() => store.askMove([item.id])}><FolderInput size={15} />Move or share</button>
       <button class="icon" class:fav={item.fav} aria-pressed={item.fav} aria-label="Favorite" title={item.fav ? 'Remove from favorites' : 'Add to favorites'} onclick={() => store.favorite([item.id])}><Star size={18} fill={item.fav ? 'currentColor' : 'none'} /></button>
+      {#if store.canType(item)}<button class="icon" aria-label="Type into another app" title="Type into another app" onclick={(e) => { const b = e.currentTarget.getBoundingClientRect(); store.typeMenu(b.left, b.bottom + 4, item) }}><Keyboard size={18} /></button>{/if}
+      <button class="icon" aria-label={item.archived ? 'Move out of the archive' : 'Archive'} title={item.archived ? 'Move out of the archive' : 'Archive'} onclick={() => store.archive([item.id], !item.archived)}>{#if item.archived}<ArchiveRestore size={17} />{:else}<Archive size={17} />{/if}</button>
       <button class="icon" disabled={!store.canChange(item)} aria-label="Move to trash" title="Move to trash" onclick={() => store.trash([item.id])}><Trash2 size={17} /></button>
     {/if}
   </div>

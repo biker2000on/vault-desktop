@@ -52,6 +52,9 @@ pub fn setup(app: &tauri::App, w: &WebviewWindow) -> tauri::Result<()> {
             api.prevent_close();
             BORROWED.store(false, Relaxed);
             let _ = me.hide();
+        } else {
+            // the hidden search box would keep the app, and open vaults, alive without a window
+            me.app_handle().exit(0);
         }
     });
     Ok(())

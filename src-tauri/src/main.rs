@@ -3,16 +3,21 @@
 mod agents;
 mod alias;
 mod clipboard;
+mod dupes;
 mod engine;
 mod files;
 mod health;
+mod hello;
 mod package;
 mod pairs;
 mod passkeys;
 mod portable;
+mod quick;
 mod startup;
 mod totp;
 mod tray;
+mod typing;
+mod update;
 mod vault;
 
 use engine::{bw::Bw, rbw::Rbw, Account, Backend, Caps, CodeKind, Result, Secret, Step};
@@ -378,8 +383,9 @@ impl Core {
         totp::at(&key, now).map(|c| CodeNow { code: c.code, left: c.left }).ok_or("The authenticator key on this item is not valid.".into())
     }
     fn add(&self, name: String, email: String, server: String, line: String, engine: String) -> Result<Account> {
-        if !["bitwarden.com", "bitwarden.eu"].contains(&server.as_str()) || !email.contains('@') || email.starts_with('-') {
-            return Err("Check the email address and server.".into());
+        let server = engine::server(&server)?;
+        if !email.contains('@') || email.starts_with('-') {
+            return Err("Check the email address.".into());
         }
         let mut list = self.accounts.lock().unwrap();
         if list.iter().any(|a| a.email.eq_ignore_ascii_case(&email) && a.server == server) {
@@ -400,6 +406,7 @@ impl Core {
         let _one = q.lock().unwrap();
         // it may have been used with either
         self.backends.iter().try_for_each(|b| b.sign_out(&a))?;
+        self.hello_forget(id);
         self.passkeys.forget(id);
         self.pairs.forget(id)?;
         self.agents.forget(id)?;
@@ -595,7 +602,7 @@ fn backends(dir: PathBuf) -> Vec<Box<dyn Backend>> {
 }
 
 fn main() {
-    let app = tauri::Builder::default();
+    let app = tauri::Builder::default().plugin(quick::plugin());
     // Two copies would share the programs that hold the vaults open. Test builds must be able to run next to the real app.
     #[cfg(not(debug_assertions))]
     let app = app.plugin(tauri_plugin_single_instance::init(|app, args, _| if !args.iter().any(|a| a == startup::HIDDEN) { tray::open(app) }));
@@ -640,7 +647,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![boot, add_account, remove_account, unlock, answer, cancel, sync, change, save_item, transfer, set_engine, lock, reveal, code, copy_held, copy_secret, passkeys_state, passkeys_set, passkeys_settings, open_website, passkey_prompt, passkey_answer, tray::stay_in_tray, pairs, pair_preview, pair_add, pair_run, pair_remove, agents_state, agents_set, agents_share, agents_drop_rule, agents_stop, agent_prompt, agent_answer, item_open, item_close, files::file_save, files::file_add, files::file_remove, files::send_pick, files::send_save, files::send_text, files::send_copy, startup::starts_with_windows, startup::start_with_windows, health::health_check, health::health_leaks, portable::export_vault, portable::import_read, portable::import_unlock, portable::import_run, portable::import_cancel, alias::alias_make, agents::browser::browser_state, agents::browser::browser_set, agents::browser::browser_forget, agents::browser::browser_folder])
+        .invoke_handler(tauri::generate_handler![typing::type_at_click, hello::hello_state, hello::hello_set, hello::hello_unlock, quick::quick_set, quick::quick_show, quick::quick_hide, quick::quick_list, quick::quick_do, quick::quick_unlock, update::update_check, dupes::dupes_find, dupes::dupes_merge, boot, add_account, remove_account, unlock, answer, cancel, sync, change, save_item, transfer, set_engine, lock, reveal, code, copy_held, copy_secret, passkeys_state, passkeys_set, passkeys_settings, open_website, passkey_prompt, passkey_answer, tray::stay_in_tray, pairs, pair_preview, pair_add, pair_run, pair_remove, agents_state, agents_set, agents_share, agents_drop_rule, agents_stop, agent_prompt, agent_answer, item_open, item_close, files::file_save, files::file_add, files::file_remove, files::send_pick, files::send_save, files::send_text, files::send_copy, startup::starts_with_windows, startup::start_with_windows, health::health_check, health::health_leaks, portable::export_vault, portable::import_read, portable::import_unlock, portable::import_run, portable::import_cancel, alias::alias_make, agents::browser::browser_state, agents::browser::browser_set, agents::browser::browser_forget, agents::browser::browser_folder])
         .build(tauri::generate_context!())
         .expect("error while running Vault Desktop")
         .run(|app, e| if let tauri::RunEvent::Exit = e { app.state::<Arc<Core>>().close() });

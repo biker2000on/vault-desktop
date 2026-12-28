@@ -234,7 +234,7 @@ impl Item {
             file_list: list(&v["fileList"]).iter().filter_map(|f| Some(Attached { id: opt(&f["id"])?, name: s(&f["name"]), size: s(&f["size"]).parse().unwrap_or(0), old: f["old"] == true })).collect(),
             sites: list(&v["passkeyList"]).iter().map(|k| s(&k["rpId"])).filter(|r| !r.is_empty()).collect(),
             // items that ask for the password again, or hide it, never sign in from here
-            keys: list(&v["passkeyList"]).iter().enumerate().filter(|_| !reprompt && !unseen && opt(&v["deletedDate"]).is_none()).filter_map(|(index, k)| Some(Passkey {
+            keys: list(&v["passkeyList"]).iter().enumerate().filter(|_| !reprompt && !unseen && opt(&v["deletedDate"]).is_none() && opt(&v["archivedDate"]).is_none()).filter_map(|(index, k)| Some(Passkey {
                 item: opt(&v["id"])?, item_name: s(&v["name"]), rev: s(&v["revisionDate"]), index, id: crate::passkeys::cred_id(k["credentialId"].as_str()?)?, rp: opt(&k["rpId"])?, rp_name: s(&k["rpName"]),
                 user: s(&k["userHandle"]).trim_end_matches('=').into(), user_name: s(&k["userName"]), display: s(&k["userDisplayName"]), counter: s(&k["counter"]).parse().unwrap_or(0), discoverable: s(&k["discoverable"]) == "true",
             })).collect(),
@@ -327,6 +327,9 @@ impl Item {
         wipe(&mut v);
         i
     }
+    pub fn is_archived(&self) -> bool {
+        self.archived
+    }
     pub fn is_personal(&self) -> bool {
         self.org.is_none()
     }
@@ -354,6 +357,89 @@ impl Item {
             return Some(format!("{} can't be copied to another vault from here.", self.name));
         }
         (self.files > 0 && !keep).then(|| format!("{} has attached files, which can't be copied. Keep the original.", self.name))
+    }
+
+    // ---- the same login saved twice
+    pub fn can_merge(&self) -> bool {
+        self.kind == "login" && self.deleted.is_none() && !self.archived && self.edit && self.fixed.is_none()
+    }
+    pub fn same_owner(&self, o: &Item) -> bool {
+        self.org == o.org
+    }
+    pub fn same_password(&self, o: &Item) -> bool {
+        self.data.get("password") == o.data.get("password")
+    }
+    /// Which copy to keep: passkeys and files can't be moved, and after that the newest knows best.
+    pub fn weight(&self) -> (bool, bool, bool, &str) {
+        (self.passkeys > 0, self.files > 0, self.data.contains_key("password"), &self.changed)
+    }
+    /// The same person on the same website. Without websites the names have to match.
+    pub fn twin(&self, o: &Item) -> bool {
+        let user = |i: &Item| i.data.get("username").map(|u| u.trim().to_lowercase()).unwrap_or_default();
+        let name = |i: &Item| i.name.trim().to_lowercase();
+        if !self.same_owner(o) || user(self) != user(o) { return false }
+        let hosts = |i: &Item| i.uris.iter().filter_map(|u| crate::health::host(u)).collect::<Vec<_>>();
+        let (a, b) = (hosts(self), hosts(o));
+        // two logins without a username may be two different things on one website
+        if a.is_empty() || b.is_empty() || user(self).is_empty() { return name(self) == name(o) && (a.is_empty() || b.is_empty() || a.iter().any(|h| b.contains(h))) }
+        a.iter().any(|h| b.contains(h))
+    }
+    /// The changes that put everything the others know into this one, or why that can't be done.
+    pub fn merge(&self, others: &[&Item]) -> Result<Value, String> {
+        let (mut uris, mut notes, mut totp, mut password) = (vec![], self.notes.clone(), self.data.get("totp").cloned(), self.data.get("password").cloned());
+        let (mut fields, mut history, mut older, mut folder, mut fav): (Vec<&Field>, Vec<&String>, Vec<&String>, _, _) = (vec![], vec![], vec![], self.folder.clone(), self.fav);
+        for o in others {
+            let places = |i: &Item| { let mut c = i.cols.clone(); c.sort(); c };
+            if places(self) != places(o) { return Err("They are in different collections, so merging could show one to more people. Put them in the same collections first.".into()) }
+            if o.fields.iter().any(|f| f.kind > 2 && !self.fields.iter().any(|x| x.kind == f.kind && x.name == f.name)) { return Err(format!("{} has a linked field, which can't be moved. Keep that one.", o.name)) }
+            let rule = |i: &Item, u: &String| i.uris.iter().position(|x| x == u).and_then(|n| i.matches.get(n).copied().flatten());
+            if o.uris.iter().any(|u| self.uris.contains(u) && rule(self, u) != rule(o, u)) { return Err("They match the same website by different rules. Make those the same first.".into()) }
+            if o.passkeys > 0 { return Err(format!("{} has a passkey, which can't be moved. Keep that one.", o.name)) }
+            if o.files > 0 { return Err(format!("{} has attached files, which can't be moved. Keep that one.", o.name)) }
+            if let Some(t) = o.data.get("totp") {
+                if totp.as_ref().is_some_and(|x| x != t) { return Err("They have different one-time codes, so they may be two accounts.".into()) }
+                totp = Some(t.clone());
+            }
+            for (n, u) in o.uris.iter().enumerate().filter(|(_, u)| !u.is_empty() && !self.uris.contains(u)) {
+                if o.matches.get(n).copied().flatten().is_some() { return Err(format!("{} has a website with its own matching rule. Keep that one.", o.name)) }
+                if !uris.contains(&u) { uris.push(u) }
+            }
+            if !o.notes.trim().is_empty() && !notes.contains(o.notes.trim()) { notes = [notes.trim_end(), o.notes.trim()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("\n\n") }
+            let known = |f: &&Field| self.fields.iter().chain(fields.iter().copied()).any(|x| x.name == f.name && x.value == f.value);
+            let new: Vec<_> = o.fields.iter().filter(|f| f.kind < 3 && !known(f)).collect();
+            fields.extend(new);
+            match o.data.get("password") {
+                Some(p) if password.is_none() => password = Some(p.clone()),
+                Some(p) if Some(p) != password.as_ref() && !history.contains(&p) && !self.history.iter().any(|h| h.value == *p) => history.push(p),
+                _ => {}
+            }
+            older.extend(o.history.iter().map(|h| &h.value));
+            folder = folder.or(o.folder.clone());
+            fav |= o.fav;
+        }
+        for p in older { if Some(p) != password.as_ref() && !p.is_empty() && !history.contains(&p) && !self.history.iter().any(|h| h.value == *p) { history.push(p) } }
+        if !history.is_empty() && history.len() + self.history.len() > 5 { return Err("Together they have more old passwords than Bitwarden keeps, so some would be lost.".into()) }
+        let mut set = serde_json::Map::new();
+        if notes != self.notes { set.insert("/notes".into(), notes.into()); }
+        for (k, v) in [("totp", totp), ("password", password)] {
+            if let Some(v) = v.filter(|v| self.data.get(k) != Some(v)) { set.insert(format!("/login/{k}"), v.into()); }
+        }
+        let mut ops = vec![];
+        if !set.is_empty() || !uris.is_empty() || !fields.is_empty() || !history.is_empty() || folder != self.folder || fav != self.fav {
+            ops.push(json!({
+                "op": "edit", "id": self.id, "revision": self.rev, "set": set, "history": history, "folder": folder, "favorite": fav,
+                "uris": (!uris.is_empty()).then(|| (0..self.uris.len()).map(|n| json!({ "from": n, "uri": null })).chain(uris.iter().map(|u| json!({ "from": null, "uri": u }))).collect::<Vec<_>>()),
+                "fields": (!fields.is_empty()).then(|| self.fields.iter().enumerate().map(|(n, f)| json!({ "from": n, "name": null, "value": null, "type": f.kind })).chain(fields.iter().map(|f| json!({ "from": null, "name": f.name, "value": f.value, "type": f.kind }))).collect::<Vec<_>>()),
+            }));
+        }
+        Ok(ops.into())
+    }
+    /// The change that gives a login a new password. The old one stays in its history.
+    pub fn new_password(&self, password: &str) -> Result<Value, String> {
+        if let Some(why) = self.fixed { return Err(why.into()) }
+        if self.kind != "login" || !self.edit { return Err("You can view this login but not change it.".into()) }
+        let old: Vec<_> = self.data.get("password").into_iter().collect();
+        Ok(json!([{ "op": "edit", "id": self.id, "revision": self.rev, "set": { "/login/password": password }, "history": old, "folder": self.folder, "favorite": self.fav, "uris": null, "fields": null }]))
     }
 
     /// Whether two synced copies hold the same thing now. Older passwords and favorite marks may differ.
@@ -489,6 +575,14 @@ impl Vault {
     pub fn sent(&self, id: &str) -> Result<&Sent, String> {
         self.sends.iter().find(|s| s.id == id).ok_or("That Send is no longer there.".into())
     }
+    /// What the quick search box may know: enough to find an item, and which values it has.
+    pub fn brief(&self) -> Vec<Value> {
+        let path = |id: &String| self.places.iter().find(|p| p.id == *id).map(|p| p.path.as_str());
+        self.items.iter().filter(|i| i.deleted.is_none() && !i.archived).map(|i| {
+            let has: Vec<_> = ["username", "password", "totp"].into_iter().filter(|k| i.kind == "login" && i.data.contains_key(k)).collect();
+            json!({ "id": i.id, "type": i.kind, "name": i.name, "username": i.data.get("username"), "uris": i.uris, "fav": i.fav, "has": has, "closed": i.is_closed(), "place": i.folder.iter().chain(&i.cols).find_map(path) })
+        }).collect()
+    }
     pub fn passkeys(&self) -> Vec<Passkey> {
         self.items.iter().flat_map(|i| i.keys.clone()).collect()
     }
@@ -575,6 +669,42 @@ mod tests {
         let mut d = same;
         d["uris"] = json!(["https://a", "https://b2"]);
         assert_eq!(i.edit(&draft(d)).unwrap()[0]["uris"], json!([{"from":0,"uri":null},{"from":1,"uri":"https://b2"}]), "typing over an address keeps its settings");
+    }
+
+    #[test]
+    fn merging_keeps_everything_or_says_why_not() {
+        let item = |id: &str, extra: Value| {
+            let mut v = json!({"id":id,"type":1,"name":"Shop","revisionDate":id,"login":{"username":"me@x.example","password":"p1","uris":[{"uri":"https://shop.example/login"}]}});
+            for (k, x) in extra.as_object().unwrap() { if k == "login" { v["login"].as_object_mut().unwrap().extend(x.as_object().unwrap().clone()) } else { v[k] = x.clone() } }
+            Item::read(&v).unwrap()
+        };
+        let a = item("a", json!({"fields":[{"name":"PIN","value":"1","type":1}]}));
+        let b = item("b", json!({"name":"shop.example","folderId":"f","favorite":true,"notes":"call Ann","fields":[{"name":"PIN","value":"1","type":1},{"name":"PIN","value":"2","type":1}],"login":{"username":"ME@x.example","password":"p2","totp":"T","uris":[{"uri":"https://www.shop.example"}]}}));
+        assert!(a.twin(&b) && b.twin(&a) && !a.same_password(&b));
+        let ops = a.merge(&[&b]).unwrap();
+        assert_eq!(ops.as_array().unwrap().len(), 1);
+        assert_eq!(ops[0]["set"], json!({"/notes":"call Ann","/login/totp":"T"}));
+        assert_eq!(ops[0]["history"], json!(["p2"]));
+        assert_eq!((&ops[0]["folder"], &ops[0]["favorite"]), (&json!("f"), &json!(true)));
+        assert_eq!(ops[0]["uris"], json!([{"from":0,"uri":null},{"from":null,"uri":"https://www.shop.example"}]));
+        assert_eq!(ops[0]["fields"], json!([{"from":0,"name":null,"value":null,"type":1},{"from":null,"name":"PIN","value":"2","type":1}]));
+        assert_eq!(a.merge(&[&item("c", json!({}))]).unwrap(), json!([]), "an exact copy adds nothing");
+
+        for bad in [json!({"files":1}), json!({"passkeys":1}), json!({"login":{"uris":[{"uri":"https://pay.shop.example","match":5}]}})] {
+            assert!(a.merge(&[&item("d", bad.clone())]).is_err(), "{bad}");
+        }
+        // nothing gets lost or shown to more people without a word
+        let (admins, everyone) = (item("p", json!({"organizationId":"o","collectionIds":["admins"]})), item("q", json!({"organizationId":"o","collectionIds":["everyone"]})));
+        assert!(admins.merge(&[&everyone]).unwrap_err().contains("different collections"));
+        let past = |n: usize, t: &str| json!({"passwordHistory": (0..n).map(|i| json!({"password": format!("{t}{i}"), "lastUsedDate": "x"})).collect::<Vec<_>>()});
+        assert!(item("r", past(3, "a")).merge(&[&item("s", past(3, "b"))]).unwrap_err().contains("old passwords"));
+        assert_eq!(item("r", past(2, "a")).merge(&[&item("s", past(3, "b"))]).unwrap()[0]["history"], json!(["b0", "b1", "b2"]));
+        assert!(item("t", json!({"fields":[]})).merge(&[&item("u", json!({"fields":[{"type":3,"name":"Same as user","value":null}]}))]).is_err());
+        assert!(item("e", json!({"login":{"totp":"X"}})).merge(&[&b]).is_err());
+        assert!(!a.twin(&item("f", json!({"login":{"username":"other"}}))) && !a.twin(&item("g", json!({"organizationId":"o"}))) && !a.twin(&item("h", json!({"login":{"uris":[{"uri":"https://else.example"}]}}))));
+        assert!(!item("i", json!({"name":"One","login":{"username":null}})).twin(&item("j", json!({"name":"Two","login":{"username":null}}))));
+        assert!(!item("k", json!({"reprompt":1})).can_merge() && !item("l", json!({"deletedDate":"x"})).can_merge() && !item("m", json!({"edit":false})).can_merge());
+        assert_eq!(a.new_password("p9").unwrap()[0]["history"], json!(["p1"]));
     }
 
     #[test]

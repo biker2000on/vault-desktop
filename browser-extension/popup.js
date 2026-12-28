@@ -2,7 +2,12 @@ const main = document.querySelector('main')
 const send = (m) => chrome.runtime.sendMessage(m)
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e }
 const button = (text, run) => { const b = el('button', 'act', text); b.onclick = run; return b }
-const show = (...what) => { main.className = ''; main.replaceChildren(...what); main.querySelector('button')?.focus() }
+const show = (...what) => {
+  main.className = ''
+  main.replaceChildren(...what)
+  // it can open while someone is still typing, so Enter must not save or fill anything then
+  ;(main.querySelector('.keep b') ?? main.querySelector('button'))?.focus()
+}
 const names = (l) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`)
 
 /** Deals with everything that isn't an answer. */
@@ -28,12 +33,50 @@ async function copyCode(ref, b) {
   await navigator.clipboard.writeText(r.code)
   b.textContent = 'Copied'
 }
+const anywhere = { origins: ['https://*/*', 'http://*/*'] }
+/** Asks whether to keep what was typed on the page. */
+function keep(t) {
+  const box = el('form', 'keep'), user = el('input'), where = el('select'), note = el('p', 'bad'), l = el('label', '', 'Username'), w = el('label', '', 'Save as')
+  user.value = t.username; user.autocomplete = 'off'; user.spellcheck = false
+  for (const i of t.items) where.append(new Option(`New password for ${i.name || i.username} (${i.vault})`, 'ref ' + i.ref))
+  for (const v of t.vaults) where.append(new Option(`New login in ${v.name}`, 'acc ' + v.id))
+  // only a sure match is chosen for the person: overwriting the wrong login is worse than one more click
+  const sure = t.username ? (t.items.length === 1 ? 'ref ' + t.items[0].ref : !t.items.length && t.vaults.length === 1 ? 'acc ' + t.vaults[0].id : '') : ''
+  if (!sure) { const o = new Option('Choose…', ''); o.disabled = true; where.prepend(o) }
+  where.value = sure; where.required = true
+  l.append(user); w.append(where)
+  const yes = el('button', 'act', 'Save'), no = el('button', 'code', 'Not now'), go = el('div', 'go')
+  no.type = 'button'; go.append(yes, no)
+  const title = el('b', '', `Save this login for ${new URL(t.origin).hostname}?`), since = performance.now()
+  title.tabIndex = -1
+  box.append(title, l, w, note, go)
+  no.onclick = async () => { await send({ do: 'dismiss' }); box.remove(); main.querySelector('button')?.focus() }
+  box.onsubmit = async (e) => {
+    e.preventDefault()
+    if (performance.now() - since < 600) return
+    yes.disabled = true; yes.textContent = 'Saving…'
+    const [k, id] = [where.value.slice(0, 3), where.value.slice(4)]
+    const r = await send({ do: 'save', username: user.value, [k]: id })
+    if (r?.ok) { box.replaceChildren(el('b', '', 'Saved')); setTimeout(() => window.close(), 900); return }
+    yes.disabled = false; yes.textContent = 'Save'; note.textContent = r?.error ?? 'Vault Desktop did not answer.'
+  }
+  return box
+}
+/** The switch for being asked without opening this first. The browser asks for the right to see every website. */
+async function offers() {
+  const l = el('label', 'offers'), c = el('input'), can = await chrome.permissions.contains(anywhere)
+  c.type = 'checkbox'; c.checked = can && (await chrome.scripting.getRegisteredContentScripts({ ids: ['watch'] }).catch(() => [])).length > 0
+  c.onchange = async () => { const on = c.checked; if (on && !(await chrome.permissions.request(anywhere))) return void (c.checked = false); await send({ do: 'watch', on }); if (!on) await chrome.permissions.remove(anywhere).catch(() => {}) }
+  l.append(c, 'Offer to save logins I type')
+  return l
+}
 async function list() {
-  const r = await send({ do: 'list' })
+  const [r, t, o] = await Promise.all([send({ do: 'list' }), send({ do: 'typed' }).catch(() => null), offers()])
   if (stopped(r)) return
+  const ask = t?.state === 'new' && t.vaults.length ? [keep(t)] : []
   const open = button('Open Vault Desktop', () => { void send({ do: 'show' }); window.close() })
   const shut = r.locked.length ? `${names(r.locked)} ${r.locked.length > 1 ? 'are' : 'is'} locked.` : ''
-  if (!r.items.length) return show(el('p', '', `No login is saved for ${r.site}.`), ...(shut ? [el('p', 'mut', shut)] : []), open)
+  if (!r.items.length) return show(...ask, el('p', '', `No login is saved for ${r.site}.`), ...(shut ? [el('p', 'mut', shut)] : []), open, o)
   const rows = r.items.map((i) => {
     const row = el('div', 'row'), f = el('button', 'fill')
     f.append(el('b', '', i.name || 'Untitled'), el('span', 'mut', i.closed ? 'Asks for your master password in the app' : [i.username, i.vault].filter(Boolean).join(', ')))
@@ -44,7 +87,7 @@ async function list() {
     return row
   })
   if (shut) rows.push(el('p', 'mut note', shut))
-  show(...rows)
+  show(...ask, ...rows, o)
   main.className = 'list'
 }
 main.addEventListener('keydown', (e) => {

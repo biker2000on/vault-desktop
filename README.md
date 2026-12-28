@@ -40,6 +40,8 @@ node tests/live-rbw.cjs <playwright path>  # same .exe with the real rbw, agains
 node tests/live-edit.cjs <playwright path>  # same, with two accounts: editing, sharing, moving between vaults, collections
 node tests/live-more.cjs <playwright path>  # same: items that ask again, files, Sends, password checks, import and export, aliases, starting with Windows
 node tests/live-browser.cjs <playwright path>  # the browser extension in Playwright's Chromium; `cargo build` in agent-cli first
+node tests/live-new.cjs <playwright path>  # same: quick search, Hello, typing, duplicates, archive, own servers. Clicks and types into a test window, so leave the mouse alone
+node tests/live-firefox.cjs <playwright path>  # the extension in the installed Firefox, with a throwaway profile
 node tests/live-sync.cjs <playwright path>  # same, with two accounts: folder sync between vaults
 node tests/live-passkeys.cjs <playwright path>  # Windows passkey requests, with a client that plays Windows; build ../passkey-helper with `cargo build --bins --examples` first
 node tests/native.cjs <playwright path>  # release .exe: copying and window buttons
@@ -58,7 +60,7 @@ node tests/native.cjs <playwright path>  # release .exe: copying and window butt
 | `src-tauri/src/engine/` | `Backend` trait with the `bw` and `rbw` adapters |
 | `src/lib/changes.ts` | Turns a change on screen into saved changes, and into undo |
 | `src-tauri/rbw/` | Our Windows build of rbw. Rebuild it in `../rbw-windows` and copy both `.exe` files here |
-| `passkey-helper/` | Small program that answers Windows' passkey prompts and asks the app. Rebuild with `cargo build --release`, then copy `vault-passkeys.exe`, `AppxManifest.xml` and `logo.png` to `src-tauri/passkeys/` |
+| `passkey-helper/` | Small program that answers Windows' passkey prompts and asks the app. Rebuild with `cargo build --release`, then copy `vault-passkeys.exe`, the filled-in `AppxManifest.xml` from the same `target/release` folder (not the template) and `logo.png` to `src-tauri/passkeys/` |
 | `src-tauri/src/passkeys.rs` | Finds the passkey, asks the window when a person has to choose, and signs |
 | `src-tauri/src/package.rs` | Registers the helper's package with Windows |
 | `src-tauri/src/pairs.rs` | Folder sync between two vaults: what to do (`plan`), doing it, checking it |
@@ -68,7 +70,11 @@ node tests/native.cjs <playwright path>  # release .exe: copying and window butt
 | `src-tauri/src/portable.rs` | Import and export |
 | `src-tauri/src/alias.rs` | Email aliases from addy.io, SimpleLogin, DuckDuckGo, Fastmail, Firefox Relay and Forward Email |
 | `src-tauri/src/startup.rs` | Starting with Windows |
-| `src-tauri/src/agents/browser.rs`, `browser-extension/` | Filling logins in Chrome, Edge and Brave |
+| `src-tauri/src/agents/browser.rs`, `browser-extension/` | Filling and saving logins in Chrome, Edge, Brave and Firefox |
+| `src-tauri/src/quick.rs`, `src/Quick.svelte` | Quick search over other programs |
+| `src-tauri/src/typing.rs` | Typing into other programs |
+| `src-tauri/src/hello.rs` | Unlocking with Windows Hello |
+| `src-tauri/src/dupes.rs`, `update.rs` | Duplicate logins; the update notice |
 | `src-tauri/src/tray.rs` | Tray icon, and closing to the tray |
 | `src-tauri/src/vault.rs` | Holds decrypted items and masks hidden values before the window sees them |
 | `src-tauri/src/clipboard.rs` | Keeps copies out of Win+V history and clears them later if unchanged |
@@ -158,9 +164,32 @@ Build: `cargo build --release` in `agent-cli`, then copy `vault-agent.exe` and `
 ## Not done yet
 
 - Editing items whose password the organization hides.
-- Self-hosted servers, the archive, and two-step login with a passkey or Duo.
+- Two-step login with a passkey or Duo.
 - Sends for named email addresses are listed but can't be made or changed.
-- Browser filling in Firefox.
+- A signed Firefox extension. Until then Firefox drops it when it closes.
+
+## Quick search and typing
+
+- **Ctrl+Shift+Space** (Settings changes it) opens a small search box over any program (`src/Quick.svelte`, `src-tauri/src/quick.rs`). Enter copies the password, Ctrl+Enter the username, Alt+Enter the code. It gets names, usernames, websites and places, never a hidden value, and is emptied when it closes.
+- **Ctrl+T** there types the password into the window that was in front, Ctrl+Shift+T the username, a Tab and the password. From an item's menu, the app steps aside and types where the next click goes; Esc cancels. This is for remote consoles and windows that block pasting, after the idea of [ClickPaste](https://github.com/Collective-Software/ClickPaste).
+- Typing stops when another window comes to the front. Windows doesn't let it type into programs that run as administrator.
+
+## Unlocking with Windows Hello
+
+Off until it is turned on for a vault, with the master password. The app then keeps that vault's key, not the password, in its data folder: encrypted with a key made from a signature that Windows Hello only gives after a face, finger or PIN check, and once more for the Windows account. Whoever knows the Windows PIN can open the vault. Changing the master password ends it. Items that ask for the master password again still do.
+
+## Own servers
+
+Any server that speaks Bitwarden's protocol works, by its address, with `rbw` or `bw`. It has to use `https`, except on the same computer, and Windows has to trust its certificate.
+
+## Archive and duplicates
+
+- Archived items stay in the vault but out of lists, searches, browser filling and passkeys. Bitwarden needs Premium for it.
+- **Find duplicates** (Settings) groups logins with the same username and website in one vault. Merging gives the kept one the others' notes, websites, fields and one-time code, puts their passwords in its history, and only then moves them to the trash.
+
+## Updates
+
+Once a day the app asks GitHub for the latest version and shows a notice. It installs nothing. Settings turns it off.
 
 ## Items that ask for the master password again
 
@@ -187,6 +216,9 @@ Settings, Browser filling writes the extension to the app's data folder and regi
 - Alt+Shift+V or a click on the extension lists the logins saved for the page's website. A click or Enter fills one. Nothing is filled by itself.
 - Matching follows Bitwarden's rules: base domain (public suffix list) unless the item says host, starts with, exact or never. Regular expressions are not supported and never match. A login saved with `https` is not offered on an `http` page.
 - The extension only has a right to the tab it was opened on. The app matches the website again before it hands over a password, and the script checks the page's origin before filling, so frames from other websites get nothing.
+- Saving: opened on a page with a typed password, the extension offers to save it as a new login or as an existing one's new password. The old password goes to the item's history.
+- **Offer to save logins I type** is off by default. It asks the browser for access to every website, and then remembers a sign-in for up to 5 minutes, in the browser's memory only, until the person answers. The app is asked whether the login is new; it answers without sending any password back.
+- Firefox needs its own folder and only loads it temporarily, through `about:debugging`, because Mozilla hasn't signed it.
 - Each browser profile has a random key of its own; the app keeps only its SHA-256. The app answers only its own helper, started by a browser that no other program steers.
 - Once filled, the page and other extensions can read the login, like with any password manager. An agent that controls your browser could too.
 

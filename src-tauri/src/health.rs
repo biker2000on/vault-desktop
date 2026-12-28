@@ -49,6 +49,8 @@ pub fn host(uri: &str) -> Option<String> {
     let full = if uri.contains("://") { uri.to_string() } else { format!("https://{uri}") };
     let u = tauri::Url::parse(&full).ok()?;
     let h = u.host_str()?.trim_end_matches('.').to_lowercase();
+    // the end of an IP address says nothing about who owns it: 192.168.1.1 and 10.0.1.1 are different machines
+    if h.starts_with('[') || h.parse::<std::net::IpAddr>().is_ok() { return Some(h) }
     Some(psl::domain_str(&h).map_or(h.clone(), str::to_string))
 }
 impl Core {

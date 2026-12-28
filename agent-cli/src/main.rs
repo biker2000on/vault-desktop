@@ -277,6 +277,10 @@ fn browser(origin: &str) {
 }
 fn main() {
     if let Some(o) = std::env::args().nth(1).filter(|a| a.starts_with("chrome-extension://")) { return browser(&o) }
+    // Firefox gives the path of its own settings file for us, then the extension's name
+    if let (Some(m), Some(o)) = (std::env::args().nth(1), std::env::args().nth(2)) {
+        if m.ends_with("browser-host-firefox.json") { return browser(&o) }
+    }
     match go() {
         Ok(c) => exit(c),
         Err(e) => { eprintln!("{e}"); exit(1) }

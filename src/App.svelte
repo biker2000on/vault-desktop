@@ -30,6 +30,7 @@
   // Lock when idle.
   let last = Date.now()
   const touch = () => (last = Date.now())
+  $effect(() => { if (store.used) touch() })
   $effect(() => { const t = setInterval(() => { const m = store.prefs.lockAfter; if (m && store.unlocked.length && Date.now() - last > m * 60000) store.lockAll() }, 5000); return () => clearInterval(t) })
 
   function key(e: KeyboardEvent) {

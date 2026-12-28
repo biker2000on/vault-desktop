@@ -4,6 +4,7 @@
   import { base32 } from '../lib/totp'
   import { HELD, live } from '../lib/live'
   import { EDIT_FIELDS, TYPE_LABEL, type CustomField, type ItemType } from '../lib/types'
+  import { webUrl } from '../lib/web'
   import Generator from './Generator.svelte'
   const d = $derived(store.draft!)
   const it = $derived(d.item)
@@ -54,7 +55,7 @@
           {#if f.hidden}<button type="button" class="icon" aria-label="{shown[f.key] ? 'Hide' : 'Show'} {f.label.toLowerCase()}" onclick={() => eye(f.key, f.key, it.data[f.key])}>{#if shown[f.key]}<EyeOff size={17} />{:else}<Eye size={17} />{/if}</button>{/if}
           {#if f.key === 'password'}<button type="button" class="btn" aria-expanded={gen} onclick={() => (gen = !gen)}><WandSparkles size={15} />Generate</button>{/if}
           {#if f.key === 'username'}<button type="button" class="icon" aria-expanded={genUser} aria-label="Generate username" title="Generate username" onclick={() => (genUser = !genUser)}><WandSparkles size={16} /></button>{/if}</div>{/if}
-        {#if f.key === 'username' && genUser}<Generator kinds={['user']} onuse={(v) => { it.data.username = v; genUser = false }} />{/if}
+        {#if f.key === 'username' && genUser}<Generator kinds={['user']} site={it.uris.map(webUrl).filter((u) => !!u).map((u) => new URL(u!).hostname)[0] ?? ''} onuse={(v) => { it.data.username = v; genUser = false }} />{/if}
         {#if f.key === 'totp' && totpErr}<small class="err" role="alert">{totpErr}</small>{/if}
         {#if f.key === 'password' && gen}<Generator kinds={['password', 'phrase']} onuse={(v) => { it.data.password = v; shown.password = true; gen = false }} />{/if}</div>
     {/each}

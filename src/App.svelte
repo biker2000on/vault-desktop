@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { store } from './lib/store.svelte'
   import TitleBar from './components/TitleBar.svelte'
   import Sidebar from './components/Sidebar.svelte'
@@ -23,6 +24,8 @@
   store.boot()
   const allLocked = $derived(!store.unlocked.length && !store.scopeAcc(store.scope))
   const lockedHere = $derived.by(() => { const a = store.scopeAcc(store.scope); return a?.locked ? a : null })
+
+  $effect(() => { const id = store.active; untrack(() => store.moved(id)) })
 
   // Lock when idle.
   let last = Date.now()

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight, Lock, LockOpen, Plus, Star, Trash2, Users, Layers, UserPlus, Eye, Ellipsis, ArrowLeftRight } from '@lucide/svelte'
+  import { ChevronRight, Lock, LockOpen, Plus, Star, Trash2, Users, Layers, UserPlus, Eye, Ellipsis, ArrowLeftRight, Send, ShieldCheck } from '@lucide/svelte'
   import { store, scopeKey, ago, type Dest, type MenuEntry } from '../lib/store.svelte'
   import { cleanPath, join, parent, type Node } from '../lib/places'
   import type { Account, Scope } from '../lib/types'
@@ -175,6 +175,8 @@
   </div>
   <div class="foot">
     <button onclick={() => (store.dialog = { kind: 'addAccount' })}><UserPlus size={16} />Add account</button>
+    {#if store.real && store.unlocked.length}<button onclick={() => (store.dialog = { kind: 'sends' })}><Send size={16} />Send<small>{store.sends.length || ''}</small></button>
+    <button onclick={() => (store.dialog = { kind: 'health' })}><ShieldCheck size={16} />Check passwords</button>{/if}
     <button class:here={store.scope.kind === 'trash'} class:over={over === 'trash'} onclick={() => store.go({ kind: 'trash' })}
       ondragover={(e) => { if (store.drag?.kind === 'items') { over = 'trash'; e.preventDefault() } }} ondragleave={() => (over = '')} ondrop={(e) => { e.preventDefault(); over = ''; if (store.drag?.kind === 'items') store.trash(store.drag.ids); store.drag = null }}><Trash2 size={16} />Trash<small>{store.counts.get('trash') || ''}</small></button>
   </div>

@@ -3,7 +3,7 @@ beforeAll(() => { vi.stubGlobal('window', {}) })
 test('ids stay unique when two accounts share an organization', async () => {
   const { toVault } = await import('./live')
   const item = { id: 'i', type: 'login' as const, name: 'n', data: {}, uris: [], notes: '', fields: [], folder: null, org: 'o', cols: ['c'], fav: false, created: '2026-01-01T00:00:00Z', changed: 'bad', deleted: null, history: [] }
-  const v = { orgs: [], places: [{ id: 'c', kind: 'col' as const, owner: 'o', path: 'A/B', readOnly: false }], items: [item] }
+  const v = { orgs: [], places: [{ id: 'c', kind: 'col' as const, owner: 'o', path: 'A/B', readOnly: false }], items: [item], sends: [], premium: false }
   const [a, b] = [toVault('1', v), toVault('2', v)]
   expect(a.items[0].id).not.toBe(b.items[0].id)
   expect(a.items[0].cols[0]).toBe(a.places[0].id)

@@ -1,6 +1,6 @@
 [package]
 name = "vault-desktop"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 
@@ -24,7 +24,16 @@ windows-future = "0.3"
 base64 = "0.22"
 toml_edit = "0.25"
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
-windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Security_Credentials_UI", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Security_Credentials_UI", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+rfd = "0.18"
+windows-registry = "0.101"
+zxcvbn = "3"
+csv = "1"
+psl = "2"
+argon2 = "0.5"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hkdf = "0.12"
 
 # slow on purpose, and unusable without this
 [profile.dev.package.sha2]
@@ -32,6 +41,11 @@ opt-level = 3
 [profile.dev.package.pbkdf2]
 opt-level = 3
 [profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.zxcvbn]
+opt-level = 3
+[profile.dev.package.regex-automata]
 opt-level = 3
 
 [profile.release]

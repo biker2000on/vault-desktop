@@ -2,16 +2,16 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { Op } from './changes'
-import { derive, type Account, type Engine, type Item, type Line, type Org, type Place } from './types'
+import { derive, type Account, type Engine, type Item, type Line, type Org, type Place, type Send, type SendDraft } from './types'
 
 export const native = '__TAURI_INTERNALS__' in window
 export const HELD = '\u0001held'
 
 interface RawAccount { id: string; name: string; email: string; server: string; line: Line; engine: Engine }
 interface RawItem extends Omit<Item, 'acc' | 'created' | 'changed' | 'deleted' | 'history'> { created: string; changed: string; deleted: string | null; history: { value: string; until: string }[] }
-interface View { orgs: { id: string; name: string; role: 'admin' | 'member'; canAdd?: boolean }[]; places: { id: string; kind: 'folder' | 'col'; owner: string | null; path: string; readOnly: boolean; manage?: boolean }[]; items: RawItem[] }
+interface View { orgs: { id: string; name: string; role: 'admin' | 'member'; canAdd?: boolean }[]; places: { id: string; kind: 'folder' | 'col'; owner: string | null; path: string; readOnly: boolean; manage?: boolean }[]; items: RawItem[]; sends: Omit<Send, 'acc'>[]; premium: boolean }
 type RawReply = { state: 'open'; vault: View } | { state: 'code'; kind: 'twostep' | 'device' } | { state: 'method' }
-export interface Vault { orgs: Org[]; places: Place[]; items: Item[] }
+export interface Vault { orgs: Org[]; places: Place[]; items: Item[]; sends: Send[]; premium: boolean }
 export type Reply = { state: 'open'; vault: Vault } | Exclude<RawReply, { state: 'open' }>
 export interface EngineInfo { name: Engine; caps: { collections: boolean; write: boolean }; version: string | null; problem: string | null }
 export type PasskeyState = 'unsupported' | 'off' | 'waiting' | 'on'
@@ -19,7 +19,7 @@ export type PasskeyState = 'unsupported' | 'off' | 'waiting' | 'on'
 export interface PasskeyPrompt { id: string; stage: 'unlock' | 'pick' | 'save'; rp: string; user: string; accounts: string[]; options: { acc: string; item: string; user: string }[] }
 /** One end of a synced pair. The id is the vault's own, without the account in front. */
 export interface PairSide { acc: string; kind: 'folder' | 'col'; place: string }
-type AgentUse = 'request' | 'connect' | 'run' | 'login' | 'import' | 'switch' | 'fnox'
+type AgentUse = 'request' | 'connect' | 'run' | 'login' | 'import' | 'switch' | 'fnox' | 'browser'
 export interface AgentKey { acc: string; item: string; field: string; name: string }
 /** An agent that waits for a person: to unlock a vault, or to allow something. */
 export interface AgentPrompt { id: string; stage: 'unlock' | 'allow'; who: string; kind: AgentUse; target: string; detail: string; open: boolean; once: boolean; accounts: string[]; keys: AgentKey[]; entries: { name: string; title: string }[] }
@@ -31,21 +31,33 @@ export interface Pair { id: string; sides: [PairSide, PairSide]; items: number; 
 type Two = [number, number]
 /** In every pair of numbers, the first is what arrives in the first side. */
 export interface PairReport { copied: Two; updated: Two; moved: Two; trashed: Two; matched: number; clashes: string[]; skipped: number; files: number; waiting: number; problem: string | null }
+export interface At { acc: string; item: string }
+export interface Health { weak: (At & { score: number })[]; reused: At[][]; open: At[]; checked: number; skipped: number }
+export interface Preview { source: string; sealed: boolean; total: number; doubles: number; unsure: number; folders: number; left: number }
+export type ExportKind = 'protected' | 'json' | 'csv'
+export type AliasService = 'addy' | 'simplelogin' | 'duck' | 'relay' | 'forwardemail' | 'fastmail'
+export interface BrowserState { on: boolean; folder: string; browsers: { id: string; name: string; at: number }[] }
 export interface Boot { accounts: Account[]; engines: EngineInfo[] }
 
 const account = (a: RawAccount): Account => ({ ...a, locked: true, synced: 0 })
 const when = (s: string) => Date.parse(s) || 0
 
+function toItem(acc: string, i: RawItem): Item {
+  const id = (x: string) => `${acc}:${x}`, maybe = (x: string | null) => (x ? id(x) : null)
+  return derive({ ...i, id: id(i.id), acc, folder: maybe(i.folder), org: maybe(i.org), cols: i.cols.map(id), created: when(i.created), changed: when(i.changed), deleted: i.deleted ? when(i.deleted) : null, history: i.history.map((h) => ({ value: h.value, until: when(h.until) })) })
+}
 /** Two accounts can share an organization, so ids are made unique by putting the account in front. */
 export function toVault(acc: string, v: View): Vault {
-  const id = (x: string) => `${acc}:${x}`, maybe = (x: string | null) => (x ? id(x) : null)
+  const id = (x: string) => `${acc}:${x}`
   const known = new Set(v.orgs.map((o) => o.id))
   // An item or collection can name an organization that was not listed, for example a suspended one.
   const lost = [...new Set([...v.items.map((i) => i.org), ...v.places.map((p) => p.owner)])].filter((o): o is string => !!o && !known.has(o))
   return {
     orgs: [...v.orgs, ...lost.map((o) => ({ id: o, name: 'Unknown organization', role: 'member' as const }))].map((o) => ({ ...o, id: id(o.id), acc })),
     places: v.places.map((p) => ({ id: id(p.id), kind: p.kind, owner: p.kind === 'folder' ? acc : id(p.owner ?? ''), path: p.path, readOnly: p.readOnly, manage: p.manage })),
-    items: v.items.map((i) => derive({ ...i, id: id(i.id), acc, folder: maybe(i.folder), org: maybe(i.org), cols: i.cols.map(id), created: when(i.created), changed: when(i.changed), deleted: i.deleted ? when(i.deleted) : null, history: i.history.map((h) => ({ value: h.value, until: when(h.until) })) })),
+    items: v.items.map((i) => toItem(acc, i)),
+    sends: (v.sends ?? []).map((x) => ({ ...x, acc })),
+    premium: !!v.premium,
   }
 }
 const reply = (id: string, r: RawReply): Reply => (r.state === 'open' ? { state: 'open', vault: toVault(id, r.vault) } : r)
@@ -76,6 +88,31 @@ export const live = {
     const r = await invoke<{ from: View | null; to: View; made: Record<string, string>; trashed: boolean; error: string | null }>('transfer', { from, ids: ids.map((x) => raw(from, x)), to, keep, at: { folder: at.folder && raw(to, at.folder), org: at.org && raw(to, at.org), cols: at.cols.map((c) => raw(to, c)) } })
     return { from: r.from && toVault(from, r.from), to: toVault(to, r.to), made: new Map(Object.entries(r.made).map(([k, v]) => [`${from}:${k}`, `${to}:${v}`])), trashed: r.trashed, error: r.error }
   },
+  /** Opens an item that asks for the master password again. It closes when another one is opened, or after a change. */
+  openItem: async (i: Item, password: string) => toItem(i.acc, await invoke<RawItem>('item_open', { ...at(i), password })),
+  closeItem: (acc: string) => invoke<void>('item_close', { id: acc }),
+  /** Null when no place was chosen. */
+  fileSave: (i: Item, file: string) => invoke<string | null>('file_save', { ...at(i), file }),
+  fileAdd: async (i: Item) => { const r = await invoke<{ name: string; changed: RawChange } | null>('file_add', at(i)); return r && { name: r.name, ...changed(i.acc, r.changed) } },
+  fileRemove: async (i: Item, file: string) => changed(i.acc, await invoke<RawChange>('file_remove', { ...at(i), file })),
+  sendPick: () => invoke<{ name: string; size: number } | null>('send_pick'),
+  sendSave: async (acc: string, old: Send | null, draft: SendDraft, withFile: boolean) => { const r = await invoke<RawChange>('send_save', { id: acc, send: old?.id ?? null, revision: old?.revisionDate ?? null, draft, withFile }); return { ...changed(acc, r), id: old?.id ?? r.made.new } },
+  sendText: (x: Send) => invoke<string>('send_text', { id: x.acc, send: x.id }),
+  sendCopy: (acc: string, send: string) => invoke<void>('send_copy', { id: acc, send }),
+  startsWithWindows: () => invoke<boolean>('starts_with_windows'),
+  startWithWindows: (on: boolean) => invoke<boolean>('start_with_windows', { on }),
+  health: () => invoke<Health>('health_check'),
+  leaks: () => invoke<(At & { count: number })[]>('health_leaks'),
+  exportVault: (id: string, how: ExportKind, password: string, filePassword: string) => invoke<{ name: string; items: number; left: number } | null>('export_vault', { id, how, password, filePassword }),
+  importRead: (id: string) => invoke<Preview | null>('import_read', { id }),
+  importUnlock: (id: string, password: string) => invoke<Preview>('import_unlock', { id, password }),
+  importRun: async (id: string, doubles: boolean) => { const r = await invoke<{ added: number; wanted: number; changed: RawChange }>('import_run', { id, doubles }); return { ...changed(id, r.changed), added: r.added, wanted: r.wanted } },
+  importCancel: () => invoke<void>('import_cancel'),
+  aliasMake: (wish: { service: AliasService; acc: string; item: string; server: string; domain: string; site: string }) => invoke<string>('alias_make', { wish }),
+  browserState: () => invoke<BrowserState>('browser_state'),
+  browserSet: (on: boolean) => invoke<void>('browser_set', { on }),
+  browserForget: (id: string) => invoke<void>('browser_forget', { id }),
+  browserFolder: () => invoke<void>('browser_folder'),
   passkeysState: () => invoke<PasskeyState>('passkeys_state'),
   passkeysSet: (on: boolean) => invoke<PasskeyState>('passkeys_set', { on }),
   passkeysSettings: () => invoke<void>('passkeys_settings'),

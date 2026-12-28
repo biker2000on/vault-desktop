@@ -3,7 +3,7 @@ import { WORDS } from './words'
 
 export interface PasswordOptions { length: number; upper: boolean; lower: boolean; digits: boolean; symbols: boolean; minDigits: number; minSymbols: number; clear: boolean }
 export interface PhraseOptions { words: number; sep: string; caps: boolean; num: boolean }
-export interface UserOptions { kind: 'word' | 'plus' | 'catchall'; caps: boolean; num: boolean; email: string; domain: string }
+export interface UserOptions { kind: 'word' | 'plus' | 'catchall' | 'alias'; caps: boolean; num: boolean; email: string; domain: string }
 export const DEFAULTS = {
   password: { length: 20, upper: true, lower: true, digits: true, symbols: true, minDigits: 1, minSymbols: 1, clear: true } as PasswordOptions,
   phrase: { words: 6, sep: '-', caps: false, num: false } as PhraseOptions,
@@ -36,9 +36,10 @@ export function phrase(o: PhraseOptions): string {
   return w.join(o.sep)
 }
 const tag = () => Array.from({ length: 8 }, () => pick(LOWER + DIGITS)).join('')
-/** Empty when the address or domain it needs is missing. */
+/** Empty when the address or domain it needs is missing. Aliases come from their service instead. */
 export function username(o: UserOptions): string {
   if (o.kind === 'word') { const w = pick(WORDS).replace('-', ''); return (o.caps ? cap(w) : w) + (o.num ? String(rand(10000)).padStart(4, '0') : '') }
   if (o.kind === 'plus') { const m = o.email.trim().match(/^([^\s@+]+)(?:\+[^\s@]*)?@([^\s@]+\.[^\s@]+)$/); return m ? `${m[1]}+${tag()}@${m[2]}` : '' }
+  if (o.kind === 'alias') return ''
   const d = o.domain.trim().replace(/^.*@/, ''); return /^[^\s@]+\.[^\s@]+$/.test(d) ? `${tag()}@${d}` : ''
 }

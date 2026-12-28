@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Pencil, Star, FolderInput, Trash2, Copy, Eye, EyeOff, RotateCcw, ExternalLink, ArrowLeft } from '@lucide/svelte'
+  import { Pencil, Star, FolderInput, Trash2, Copy, Eye, EyeOff, RotateCcw, ExternalLink, ArrowLeft, Download, Paperclip, LockOpen } from '@lucide/svelte'
   import { store, ago, s } from '../lib/store.svelte'
   import { HELD, live } from '../lib/live'
   import { TYPE_FIELDS, TYPE_LABEL, type Item, type Scope } from '../lib/types'
@@ -15,8 +15,20 @@
     const i = item
     try { const v = value === HELD ? await live.reveal(i, key) : value; if (i.id === item.id) shown[key] = v } catch (e) { store.say(String(e)) }
   }
-  let past = $state(false)
-  $effect(() => { void item.id; shown = {}; past = false })
+  let past = $state(false), again = $state(''), wrong = $state(''), opening = $state(false), dropping = $state('')
+  $effect(() => { void item.id; past = false; again = wrong = dropping = '' })
+  // an item that closes takes its values with it
+  $effect(() => { void item.id; void item.opened; shown = {} })
+  async function open(e: Event) {
+    e.preventDefault()
+    if (opening) return
+    if (!again) { wrong = 'Enter your master password.'; return }
+    opening = true; wrong = ''
+    wrong = (await store.openItem(item, again)) ?? ''
+    again = ''; opening = false
+  }
+  const size = (n: number) => (n < 1024 ? `${n} bytes` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`)
+  const files = $derived(item.fileList ?? [])
   const a = $derived(store.acc(item.acc))
   const spots = $derived.by(() => {
     const out: { scope: Scope; text: string }[] = []
@@ -55,11 +67,13 @@
       <button class="icon" disabled={!store.canChange(item)} aria-label="Move to trash" title="Move to trash" onclick={() => store.trash([item.id])}><Trash2 size={17} /></button>
     {/if}
   </div>
-  {#if item.reprompt}<p class="mut ro">This item asks for your master password again before showing hidden values. That isn't supported here yet, so open it in Bitwarden.</p>{/if}
+  {#if item.opened}<p class="mut ro">Open until you select another item, or save a change.</p>
+  {:else if item.reprompt && store.canWrite(item.acc)}<form class="ask" onsubmit={open}><label class="f"><span>Master password for {a.name}</span><input type="password" bind:value={again} autocomplete="off" disabled={opening} aria-invalid={!!wrong} /></label><button class="btn" disabled={opening}><LockOpen size={15} />{opening ? 'Opening…' : 'Open'}</button>{#if wrong}<p class="err" role="alert">{wrong}</p>{:else}<p class="mut">This item asks for it again before showing or changing anything hidden.</p>{/if}</form>
+  {:else if item.reprompt}<p class="mut ro">This item asks for your master password again. Switch this vault to rbw in Settings to open it here.</p>{/if}
   {#if store.canWrite(item.acc) && !item.reprompt && item.fixed}<p class="mut ro">{item.fixed}</p>
   {:else if store.canWrite(item.acc) && !store.canChange(item)}<p class="mut ro">View only. The collection's owner controls changes.</p>{/if}
   {#if store.agents?.on && !item.deleted && store.sharedWithAgents(item)}<p class="mut ro">Agents can ask to use this item.</p>{/if}
-  {#if item.files}<p class="mut ro">Has {s(item.files, 'attached file')}. Open {item.files === 1 ? 'it' : 'them'} in Bitwarden. Editing here leaves {item.files === 1 ? 'it' : 'them'} in place.</p>{/if}
+  {#if item.files && !store.canWrite(item.acc)}<p class="mut ro">Has {s(item.files, 'attached file')}. Switch this vault to rbw in Settings to open {item.files === 1 ? 'it' : 'them'} here.</p>{/if}
   <div class="fields">
     {#each TYPE_FIELDS[item.type] as f}{#if item.data[f.key]}{@render field(f.key, f.label, item.data[f.key], f.hidden, f.mono)}{/if}{/each}
     {#if item.passkeys}<div class="fd"><div class="tx"><span class="lab">{item.passkeys === 1 ? 'Passkey' : 'Passkeys'}</span><div class="val">{item.passkeySites?.join(', ') || 'Saved in this item'}</div></div></div>{/if}
@@ -67,6 +81,12 @@
     {#each item.fields as f, n}{@render field('field:' + n, f.name, f.kind === 2 ? (f.value === 'true' ? 'Yes' : 'No') : f.kind === 3 ? 'Filled from another value in this item' : f.value, f.hidden)}{/each}
     {#if item.notes}<div class="fd"><div class="tx"><span class="lab">Notes</span><div class="val notes">{item.notes}</div></div></div>{/if}
   </div>
+  {#if store.real && store.canWrite(item.acc) && (files.length || (edit && !item.deleted))}<section class="files">
+    {#each files as f (f.id)}<div class="fd"><Paperclip size={16} /><div class="tx"><div class="val">{f.name}</div><span class="mut">{f.old ? 'Stored in an old format. Open it in Bitwarden.' : size(f.size)}</span></div>
+      <div class="ac">{#if dropping === f.id}<span class="mut">No undo.</span><button class="btn" onclick={() => (dropping = '')}>Cancel</button><button class="btn danger" disabled={store.saving} onclick={() => { dropping = ''; void store.removeFile(item, f.id, f.name) }}>Delete file</button>
+        {:else}{#if edit && !item.deleted}<button class="icon" aria-label="Delete {f.name}" title="Delete" onclick={() => (dropping = f.id)}><Trash2 size={16} /></button>{/if}<button class="btn" disabled={f.old || (item.reprompt && !item.opened)} aria-label="Save {f.name}" onclick={() => store.saveFile(item, f.id)}><Download size={15} />Save</button>{/if}</div></div>{/each}
+    {#if edit && !item.deleted}<button class="btn attach" disabled={store.saving} onclick={() => store.addFile(item)}><Paperclip size={15} />Attach a file</button>{#if !item.org && !store.premium[item.acc]}<p class="mut">Bitwarden stores files only for accounts with Premium.</p>{/if}{/if}
+  </section>{/if}
   <p class="mut dates">Changed {ago(item.changed) === 'now' ? 'just now' : date(item.changed)}. Added {date(item.created)}.
     {#if item.history.length}<button class="link" aria-expanded={past} onclick={() => (past = !past)}>{past ? 'Hide' : 'Show'} old passwords ({item.history.length})</button>{/if}</p>
   {#if past}{#each item.history as h, n}{@render field('history:' + n, `Used until ${date(h.until)}`, h.value, true, true)}{/each}{/if}
@@ -79,6 +99,7 @@
   .ro { margin-top: 12px; }
   .fields { margin-top: 20px; border-top: 1px solid var(--line); } .fd { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--line); min-height: 62px; } .tx { flex: 1; min-width: 0; display: grid; gap: 2px; }
   .val { overflow-wrap: anywhere; user-select: text; white-space: pre-line; font-size: 15px; } .val.mono { font-size: 13px; } .notes { max-width: 65ch; font-size: 14px; } .dots { letter-spacing: 2px; color: var(--mut); } .ac { display: flex; align-items: center; gap: 4px; align-self: center; }
+  .ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; margin-top: 16px; } .ask p { grid-column: 1 / -1; } .files { padding-top: 14px; display: grid; } .files .fd { border-bottom: 0; min-height: 52px; padding: 6px 0; } .files .fd > :global(svg) { color: var(--mut); } .attach { justify-self: start; margin-top: 6px; } .files p { font-size: 13px; margin-top: 6px; }
   .dates { margin-top: 16px; font-size: 13px; } .link { text-decoration: underline; text-underline-offset: 3px; color: var(--fg); }
   @media (max-width: 900px) { .back { display: inline-flex; } }
 </style>

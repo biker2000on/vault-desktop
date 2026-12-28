@@ -28,9 +28,10 @@ use windows::{
     },
 };
 
+pub mod browser;
 mod fnox;
 mod keys;
-mod net;
+pub mod net;
 mod run;
 mod shared;
 mod web;
@@ -81,6 +82,11 @@ struct Saved {
     /// The list of each vault as it was when this computer and Bitwarden last agreed.
     #[serde(default)]
     base: HashMap<String, std::collections::BTreeSet<(String, String)>>,
+    /// Whether browsers may fill in logins, and the ones that were connected.
+    #[serde(default)]
+    browser: bool,
+    #[serde(default)]
+    browsers: Vec<browser::Paired>,
 }
 /// Allowed until one of its vaults locks.
 struct Brief {
@@ -156,6 +162,8 @@ pub struct Agents {
     given: Mutex<HashMap<u32, fnox::Given>>,
     log: Mutex<Vec<Event>>,
     show: Mutex<Option<Show>>,
+    /// Brings the window up.
+    pub up: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     hwnd: Mutex<usize>,
     listening: Mutex<bool>,
     /// Vaults to compare with their note.
@@ -165,6 +173,11 @@ pub struct Agents {
     skip: Mutex<std::collections::HashSet<String>>,
 }
 
+/// Today, as exports are named.
+pub fn days() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}{:02}{:02}", t.wYear, t.wMonth, t.wDay)
+}
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
@@ -233,7 +246,7 @@ impl Blank {
 }
 
 /// Windows Hello, so that something moving the mouse can't approve itself.
-fn hello(hwnd: usize, text: &str) -> Result<bool> {
+pub fn hello(hwnd: usize, text: &str) -> Result<bool> {
     use windows::{Security::Credentials::UI::*, Win32::System::WinRT::IUserConsentVerifierInterop};
     #[cfg(debug_assertions)]
     if let Ok(v) = std::env::var("VAULT_DESKTOP_HELLO") {
@@ -410,14 +423,17 @@ impl Agents {
         let read = |f: &str| fs::read(dir.join(f)).unwrap_or_default();
         Self {
             dir: dir.into(), helper, saved: Mutex::new(serde_json::from_slice(&read("agents.json")).unwrap_or_default()), log: Mutex::new(serde_json::from_slice(&read("agents-log.json")).unwrap_or_default()),
-            brief: Mutex::default(), now: Mutex::default(), changed: Condvar::new(), one: Mutex::default(), live: Mutex::default(), tickets: Mutex::default(), given: Mutex::default(), show: Mutex::default(), hwnd: Mutex::default(), listening: Mutex::default(), opened: Mutex::default(), unsaved: Mutex::default(), skip: Mutex::default(),
+            brief: Mutex::default(), now: Mutex::default(), changed: Condvar::new(), one: Mutex::default(), live: Mutex::default(), tickets: Mutex::default(), given: Mutex::default(), show: Mutex::default(), up: Mutex::default(), hwnd: Mutex::default(), listening: Mutex::default(), opened: Mutex::default(), unsaved: Mutex::default(), skip: Mutex::default(),
         }
     }
     pub fn start(&self, core: &Arc<Core>, hwnd: usize, show: Show) {
         *self.show.lock().unwrap() = Some(show);
         *self.hwnd.lock().unwrap() = hwnd;
         self.follow(core);
-        if self.saved.lock().unwrap().on { listen(core.clone()) }
+        let (on, browser) = { let s = self.saved.lock().unwrap(); (s.on, s.browser) };
+        // the app may have been updated or moved
+        if browser { let _ = self.install(); }
+        if on || browser { listen(core.clone()) }
     }
     fn write(&self, name: &str, v: Vec<u8>) -> Result<()> {
         let part = self.dir.join(format!("{name}.part"));
@@ -578,6 +594,7 @@ fn handle(core: &Arc<Core>, f: &File) {
     let mut l = String::new();
     let Some(q) = lines.by_ref().take(16 << 20).read_line(&mut l).ok().and_then(|_| serde_json::from_str::<Value>(&l).ok()) else { return };
     let text = |k: &str| q[k].as_str().unwrap_or_default();
+    if q["ask"] == "browser" { return browser::handle(core, f, &q) }
     if q["ask"] == "feed" { return feed(core, text("ticket"), lines) }
     let c = Call { core, pipe: f, who: caller(f) };
     if !core.agents.saved.lock().unwrap().on {

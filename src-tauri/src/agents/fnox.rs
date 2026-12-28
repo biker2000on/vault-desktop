@@ -20,13 +20,13 @@ const AGENTS: [&str; 12] = ["claude", "codex", "gemini", "opencode", "goose", "a
 /// What we started fnox for: the keys the person allowed, by the reference fnox will ask with.
 pub type Given = HashMap<String, Secret>;
 
-struct About {
+pub struct About {
     exe: PathBuf,
-    args: Vec<String>,
+    pub args: Vec<String>,
     cwd: String,
 }
 /// How a program was started. Windows only keeps this in the program's own memory.
-fn about(pid: u32) -> Option<About> {
+pub fn about(pid: u32) -> Option<About> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
         let bytes = |at: usize, n: usize| { let mut b = vec![0u8; n]; ReadProcessMemory(p, at as _, b.as_mut_ptr() as _, n, None).ok().map(|_| b) };

@@ -31,12 +31,30 @@ export interface Item {
   reprompt?: boolean
   /** Why the contents can't be edited here, if they can't. */
   fixed?: string | null
+  /** This copy has its hidden values, because the master password was given again. */
+  opened?: boolean
   files?: number
+  fileList?: Attached[]
   passkeys?: number
   /** The websites its passkeys are for. */
   passkeySites?: string[]
   rev?: string
 }
+
+/** `old` ones are stored in a way only Bitwarden's own apps read. */
+export interface Attached { id: string; name: string; size: number; old: boolean }
+/** Something shared through a link. The text and the link stay in Rust until asked for. */
+export interface Send {
+  id: string; acc: string; name: string; notes: string | null; hidden: boolean
+  /** Its file's name, if it isn't text. */
+  file: string | null; size: number | string | null
+  /** Only for named email addresses, which can't be changed here. */
+  byEmail: boolean
+  maxAccessCount: number | null; accessCount: number; disabled: boolean; hideEmail: boolean; hasPassword: boolean
+  expirationDate: string | null; deletionDate: string; revisionDate: string
+}
+/** What the Send form gives back. No password leaves the old one, an empty one removes it. */
+export interface SendDraft { name: string; notes: string; text?: string; hidden: boolean; maxAccess: number | null; expires: string | null; deletes: string; password?: string; disabled: boolean; hideEmail: boolean }
 
 export type Scope =
   | { kind: 'all' } | { kind: 'fav' } | { kind: 'trash' }

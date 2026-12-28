@@ -258,7 +258,25 @@ fn go() -> Res<i32> {
         _ => Err(format!("There is no command {what}. Try vault-agent --help.")),
     }
 }
+/// The browser starts us and talks in its own way: the length of each message in four bytes, then the message.
+fn browser(origin: &str) {
+    let (mut i, mut o) = (io::stdin().lock(), io::stdout().lock());
+    let mut n = [0u8; 4];
+    while i.read_exact(&mut n).is_ok() {
+        let n = u32::from_ne_bytes(n) as usize;
+        let mut b = vec![0u8; n.min(1 << 20)];
+        if n > 1 << 20 || i.read_exact(&mut b).is_err() { return }
+        let Ok(msg) = serde_json::from_slice::<Value>(&b) else { return };
+        let r = match open() {
+            Err(_) => json!({ "need": "app" }),
+            Ok(f) => send(&f, &json!({ "ask": "browser", "origin": origin, "msg": msg })).and_then(|()| answer(&mut BufReader::new(&f))).unwrap_or_else(|e| json!({ "error": e })),
+        };
+        let r = r.to_string();
+        if o.write_all(&(r.len() as u32).to_ne_bytes()).and_then(|()| o.write_all(r.as_bytes())).and_then(|()| o.flush()).is_err() { return }
+    }
+}
 fn main() {
+    if let Some(o) = std::env::args().nth(1).filter(|a| a.starts_with("chrome-extension://")) { return browser(&o) }
     match go() {
         Ok(c) => exit(c),
         Err(e) => { eprintln!("{e}"); exit(1) }

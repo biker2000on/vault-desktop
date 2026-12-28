@@ -28,6 +28,12 @@ pub fn agent(limit: Option<Duration>) -> Agent {
         .timeout_connect(Some(Duration::from_secs(20))).timeout_global(limit)
         .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build()).build())
 }
+/// Where a fixed address really leads. Tests stand in for the websites.
+pub fn seam(url: &str) -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(to) = std::env::var("VAULT_DESKTOP_NET") { return url.replacen("https:/", &to, 1) }
+    url.into()
+}
 /// How the secret is attached.
 #[derive(Clone)]
 struct Auth {

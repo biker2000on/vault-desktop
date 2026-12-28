@@ -57,6 +57,9 @@ pub struct Raw {
     pub folders: Vec<Value>,
     pub collections: Vec<Value>,
     pub orgs: Vec<Value>,
+    pub sends: Vec<Value>,
+    /// Whether Bitwarden lets this account store files.
+    pub premium: bool,
 }
 
 /// What an adapter supports, so the interface can hide the rest.
@@ -85,6 +88,15 @@ pub trait Backend: Send + Sync {
     /// Whole items, passkeys included, ready to be created in another vault.
     fn export(&self, _: &Account, _ids: &[String]) -> Result<Vec<Value>> {
         Err("This vault is read-only.".into())
+    }
+    /// The same, with the master password given again, so that items which ask for it come along. With `skip`, items that
+    /// can't be read are left out instead of stopping the rest.
+    fn export_open(&self, _: &Account, _ids: &[String], _password: &Secret, _skip: bool) -> Result<Vec<Value>> {
+        Err("This only works for vaults that open with rbw. You can switch in Settings.".into())
+    }
+    /// Saves, adds or removes an attached file. The jobs are in rbw-windows/src/bin/rbw/files.rs.
+    fn file(&self, _: &Account, _job: &Value) -> Result<Change> {
+        Err("This only works for vaults that open with rbw. You can switch in Settings.".into())
     }
     /// Called every couple of minutes while a vault is open.
     fn keep(&self, _: &Account) {}

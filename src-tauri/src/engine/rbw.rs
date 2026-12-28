@@ -65,7 +65,7 @@ impl Rbw {
             t.spawn(move || i.write_all(input.as_bytes()));
             let out = t.spawn(move || { let mut s = Secret::default(); o.read_to_string(&mut s).map(|_| s) });
             let err = t.spawn(move || { let mut s = String::new(); let _ = e.read_to_string(&mut s); s });
-            let end = Instant::now() + if ["apply", "export"].contains(&args[0]) { LONG } else { LIMIT };
+            let end = Instant::now() + if ["apply", "export", "file"].contains(&args[0]) { LONG } else { LIMIT };
             let done = loop {
                 match p.try_wait() {
                     Ok(Some(s)) => break Some(s.success()),
@@ -88,6 +88,11 @@ impl Rbw {
     }
     fn json(&self, a: &Account, args: &[&str], input: &str) -> Result<Value> {
         serde_json::from_str(&self.run(a, args, input)?).map_err(|_| "rbw gave an answer the app could not read.".into())
+    }
+
+    fn job(&self, a: &Account, verb: &str, what: &Value) -> Result<Change> {
+        let r = self.json(a, &[verb], &Secret::new(what.to_string()))?;
+        Ok(Change { made: serde_json::from_value(r["made"].clone()).unwrap_or_default(), error: r["error"].as_str().map(str::to_string) })
     }
 
     fn dirs(&self, a: &Account) -> [Option<PathBuf>; 2] {
@@ -158,12 +163,24 @@ impl Backend for Rbw {
     }
     fn load(&self, a: &Account, _: &Secret) -> Result<Raw> {
         let mut v = self.json(a, &["vault"], "")?;
+        let premium = v["premium"] == true;
         let mut take = |k: &str| match v[k].take() { Value::Array(a) => a, _ => vec![] };
-        Ok(Raw { items: take("items"), folders: take("folders"), collections: take("collections"), orgs: take("organizations") })
+        Ok(Raw { items: take("items"), folders: take("folders"), collections: take("collections"), orgs: take("organizations"), sends: take("sends"), premium })
     }
     fn change(&self, a: &Account, ops: &Value) -> Result<Change> {
-        let r = self.json(a, &["apply"], &ops.to_string())?;
-        Ok(Change { made: serde_json::from_value(r["made"].clone()).unwrap_or_default(), error: r["error"].as_str().map(str::to_string) })
+        self.job(a, "apply", ops)
+    }
+    fn file(&self, a: &Account, job: &Value) -> Result<Change> {
+        self.job(a, "file", job)
+    }
+    fn export_open(&self, a: &Account, ids: &[String], password: &Secret, skip: bool) -> Result<Vec<Value>> {
+        let mut ask = serde_json::json!({ "ids": ids, "password": password.as_str(), "skip": skip });
+        let text = Secret::new(ask.to_string());
+        crate::vault::wipe(&mut ask);
+        match self.json(a, &["export"], &text)? {
+            Value::Array(v) if skip || v.len() == ids.len() => Ok(v),
+            _ => Err("rbw did not return every item.".into()),
+        }
     }
     fn export(&self, a: &Account, ids: &[String]) -> Result<Vec<Value>> {
         match self.json(a, &["export"], &serde_json::json!(ids).to_string())? {

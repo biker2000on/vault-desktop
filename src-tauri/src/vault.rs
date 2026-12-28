@@ -37,6 +37,15 @@ pub struct Old {
     value: String,
     until: String,
 }
+/// An attached file. Its contents are fetched only to save it somewhere.
+#[derive(Clone, Serialize)]
+pub struct Attached {
+    pub id: String,
+    pub name: String,
+    size: u64,
+    /// Stored in a format that only Bitwarden's own apps read.
+    old: bool,
+}
 /// What is known about a passkey without its key.
 #[derive(Clone)]
 pub struct Passkey {
@@ -72,6 +81,9 @@ pub struct Item {
     pub name: String,
     data: BTreeMap<&'static str, String>,
     uris: Vec<String>,
+    /// How each address is compared with a website: Bitwarden's number, or none for its default.
+    #[serde(skip)]
+    matches: Vec<Option<u64>>,
     notes: String,
     fields: Vec<Field>,
     pub folder: Option<String>,
@@ -87,11 +99,15 @@ pub struct Item {
     pub edit: bool,
     /// Bitwarden wants the master password again before showing this item.
     reprompt: bool,
+    /// It was given for this copy, which is the only one that holds the item's hidden values.
+    opened: bool,
     /// The organization lets this person use the password but not see it.
     unseen: bool,
     /// Why the contents can't be edited or copied to another vault, if they can't.
     pub fixed: Option<&'static str>,
     pub files: u64,
+    #[serde(rename = "fileList")]
+    pub file_list: Vec<Attached>,
     passkeys: u64,
     /// The websites they are for.
     #[serde(rename = "passkeySites")]
@@ -128,11 +144,30 @@ pub struct Place {
     /// Whether this person may rename or delete the collection.
     manage: bool,
 }
+pub struct Login<'a> {
+    pub name: &'a str,
+    pub user: &'a str,
+    pub password: &'a str,
+    pub totp: &'a str,
+    pub uris: Vec<(&'a str, Option<u64>)>,
+    /// Its password can't be read without more from the person.
+    pub closed: bool,
+    pub archived: bool,
+}
+/// Something shared through a link. The window gets everything except the text and the link, which opens it.
+pub struct Sent {
+    pub id: String,
+    pub text: Secret,
+    pub url: Secret,
+    shown: Value,
+}
 #[derive(Clone, Serialize)]
 pub struct View {
     orgs: Vec<Org>,
     places: Vec<Place>,
-    items: Vec<Item>,
+    pub items: Vec<Item>,
+    sends: Vec<Value>,
+    premium: bool,
 }
 
 fn s(v: &Value) -> String {
@@ -151,6 +186,9 @@ fn list(v: &Value) -> &[Value] {
 }
 impl Item {
     fn read(v: &Value) -> Option<Item> {
+        Self::read_as(v, false)
+    }
+    fn read_as(v: &Value, given: bool) -> Option<Item> {
         let mut fields: Vec<Field> = list(&v["fields"]).iter().enumerate().map(|(from, f)| Field { name: s(&f["name"]), value: s(&f["value"]), hidden: f["type"] == 1, kind: f["type"].as_u64().unwrap_or(0), from }).collect();
         let shape = SHAPES.iter().find(|x| v["type"] == x.1);
         let mut data: BTreeMap<&'static str, String> = shape.map(|x| x.3.iter().map(|(ours, theirs)| (*ours, s(&v[x.2][*theirs]))).collect()).unwrap_or_default();
@@ -163,7 +201,7 @@ impl Item {
         let reprompt = v["reprompt"].as_u64().unwrap_or(0) != 0;
         let unseen = v["viewPassword"] == false;
         let fixed = if !v["partialData"].is_null() || v["name"].is_null() { Some("Bitwarden only sent part of this item, so it can't be edited here.") }
-            else if reprompt { Some("This item asks for your master password again, so it can only be edited in Bitwarden for now.") }
+            else if reprompt && !given { Some("This item asks for your master password again. Open it first to edit it.") }
             else if unseen { Some("The organization hides this item's password from you, so it can't be edited here.") }
             else if shape.is_none() { Some("This kind of item can only be edited in Bitwarden for now.") }
             else { None };
@@ -175,6 +213,7 @@ impl Item {
             name: s(&v["name"]),
             data,
             uris: list(&v["login"]["uris"]).iter().map(|u| s(&u["uri"])).collect(),
+            matches: list(&v["login"]["uris"]).iter().map(|u| u["match"].as_u64()).collect(),
             notes: s(&v["notes"]),
             fields,
             folder: opt(&v["folderId"]),
@@ -188,9 +227,11 @@ impl Item {
             history: list(&v["passwordHistory"]).iter().map(|h| Old { value: s(&h["password"]), until: s(&h["lastUsedDate"]) }).collect(),
             edit: v["edit"] != false,
             reprompt,
+            opened: reprompt && given,
             unseen,
             fixed,
             files: count(&v["files"], &v["attachments"]),
+            file_list: list(&v["fileList"]).iter().filter_map(|f| Some(Attached { id: opt(&f["id"])?, name: s(&f["name"]), size: s(&f["size"]).parse().unwrap_or(0), old: f["old"] == true })).collect(),
             sites: list(&v["passkeyList"]).iter().map(|k| s(&k["rpId"])).filter(|r| !r.is_empty()).collect(),
             // items that ask for the password again, or hide it, never sign in from here
             keys: list(&v["passkeyList"]).iter().enumerate().filter(|_| !reprompt && !unseen && opt(&v["deletedDate"]).is_none()).filter_map(|(index, k)| Some(Passkey {
@@ -202,14 +243,27 @@ impl Item {
         })
     }
 
+    /// This item with everything in it, from what the client printed after the master password was given again.
+    pub fn open(&self, v: &Value) -> Option<Item> {
+        let mut i = Self::read_as(v, true)?;
+        (i.files, i.file_list, i.sites, i.passkeys, i.rev, i.changed) = (self.files, self.file_list.clone(), self.sites.clone(), self.passkeys, self.rev.clone(), self.changed.clone());
+        Some(i)
+    }
+    pub fn is_closed(&self) -> bool {
+        self.guarded() || self.unseen
+    }
+    fn guarded(&self) -> bool {
+        self.reprompt && !self.opened
+    }
+
     /// A copy with every hidden value taken out.
-    fn masked(&self) -> Item {
+    pub fn masked(&self) -> Item {
         let mut m = self.clone();
         let hide = |v: &mut String| if !v.is_empty() { v.zeroize(); v.push_str(HELD) };
         m.data.iter_mut().filter(|(k, _)| HIDDEN.contains(k)).for_each(|(_, v)| hide(v));
-        m.fields.iter_mut().filter(|f| f.hidden || self.reprompt).for_each(|f| { f.hidden = true; hide(&mut f.value) });
+        m.fields.iter_mut().filter(|f| f.hidden || self.guarded()).for_each(|f| { f.hidden = true; hide(&mut f.value) });
         m.history.iter_mut().for_each(|h| hide(&mut h.value));
-        if self.reprompt {
+        if self.guarded() {
             m.notes.zeroize();
         }
         m
@@ -217,8 +271,8 @@ impl Item {
 
     /// `key` is a data key, `field:N` or `history:N`.
     pub fn secret(&self, key: &str) -> Result<Secret, String> {
-        if self.reprompt {
-            return Err(format!("{} asks for your master password again. Open it in Bitwarden for now.", self.name));
+        if self.guarded() {
+            return Err(format!("{} asks for your master password again. Open it first.", self.name));
         }
         if self.unseen {
             return Err(format!("The organization hides the password for {} from you.", self.name));
@@ -250,6 +304,31 @@ impl Item {
         if !self.notes.is_empty() { fields.push("notes") }
         fields.extend(self.fields.iter().filter(|f| f.kind < 2 && !f.name.is_empty() && !f.value.is_empty()).map(|f| f.name.as_str()));
         Some(json!({ "name": self.name, "username": self.data.get("username"), "sites": self.uris, "fields": fields }))
+    }
+    /// A login whose password may be used here.
+    pub fn login(&self) -> Option<Login<'_>> {
+        let get = |k| self.data.get(k).map_or("", String::as_str);
+        (self.kind == "login" && self.deleted.is_none()).then(|| Login { name: &self.name, user: get("username"), password: get("password"), totp: get("totp"), uris: self.uris.iter().map(String::as_str).zip(self.matches.iter().copied()).collect(), closed: self.reprompt || self.unseen, archived: self.archived })
+    }
+    /// Whether an imported item says exactly what this one does. Of an item that asks for the master password again
+    /// only the open parts can be compared.
+    pub fn repeats(&self, o: &Item) -> bool {
+        if self.guarded() {
+            let open = |i: &Item| i.data.iter().filter(|(k, _)| !HIDDEN.contains(k)).map(|(k, v)| (*k, v.clone())).collect::<Vec<_>>();
+            return o.reprompt && self.kind == o.kind && self.name == o.name && self.uris == o.uris && open(self) == open(o);
+        }
+        self.kind == o.kind && self.name == o.name && self.data == o.data && self.uris == o.uris && self.notes == o.notes
+            && self.fields.iter().map(|f| (&f.name, &f.value)).eq(o.fields.iter().map(|f| (&f.name, &f.value)))
+    }
+    pub fn from_file(v: &Value) -> Option<Item> {
+        let mut v = v.clone();
+        v["id"] = "new".into();
+        let i = Self::read_as(&v, true);
+        wipe(&mut v);
+        i
+    }
+    pub fn is_personal(&self) -> bool {
+        self.org.is_none()
     }
     pub fn addresses(&self) -> &[String] {
         &self.uris
@@ -404,8 +483,12 @@ impl Draft {
 pub struct Vault {
     pub items: Vec<Item>,
     pub places: Vec<Place>,
+    pub sends: Vec<Sent>,
 }
 impl Vault {
+    pub fn sent(&self, id: &str) -> Result<&Sent, String> {
+        self.sends.iter().find(|s| s.id == id).ok_or("That Send is no longer there.".into())
+    }
     pub fn passkeys(&self) -> Vec<Passkey> {
         self.items.iter().flat_map(|i| i.keys.clone()).collect()
     }
@@ -422,8 +505,13 @@ impl Vault {
         places.extend(raw.collections.iter().filter_map(|c| place("col", c)));
         let admin = |o: &Value| o["type"].as_u64().is_some_and(|t| t < 2);
         let orgs = raw.orgs.iter().filter_map(|o| Some(Org { id: opt(&o["id"])?, name: s(&o["name"]), role: if admin(o) { "admin" } else { "member" }, can_add: admin(o) || o["limitCollectionCreation"] == false })).collect();
-        let view = View { orgs, places: places.clone(), items: items.iter().map(Item::masked).collect() };
-        (Vault { items, places }, view)
+        let sends: Vec<Sent> = raw.sends.into_iter().filter_map(|mut x| {
+            let mut take = |k: &str| match x[k].take() { Value::String(t) => Secret::new(t), _ => Secret::default() };
+            let (text, url) = (take("text"), take("url"));
+            Some(Sent { id: opt(&x["id"])?, text, url, shown: x })
+        }).collect();
+        let view = View { orgs, places: places.clone(), items: items.iter().map(Item::masked).collect(), sends: sends.iter().map(|x| x.shown.clone()).collect(), premium: raw.premium };
+        (Vault { items, places, sends }, view)
     }
 }
 

@@ -38,6 +38,8 @@ cargo test                             # in src-tauri: engine, against a stand-i
 pnpm tauri build --debug --no-bundle; node tests/live.cjs <playwright path>  # real-vault flows in the .exe, stand-in client
 node tests/live-rbw.cjs <playwright path>  # same .exe with the real rbw, against ../rbw-windows/tests/server.cjs
 node tests/live-edit.cjs <playwright path>  # same, with two accounts: editing, sharing, moving between vaults, collections
+node tests/live-more.cjs <playwright path>  # same: items that ask again, files, Sends, password checks, import and export, aliases, starting with Windows
+node tests/live-browser.cjs <playwright path>  # the browser extension in Playwright's Chromium; `cargo build` in agent-cli first
 node tests/live-sync.cjs <playwright path>  # same, with two accounts: folder sync between vaults
 node tests/live-passkeys.cjs <playwright path>  # Windows passkey requests, with a client that plays Windows; build ../passkey-helper with `cargo build --bins --examples` first
 node tests/native.cjs <playwright path>  # release .exe: copying and window buttons
@@ -61,6 +63,12 @@ node tests/native.cjs <playwright path>  # release .exe: copying and window butt
 | `src-tauri/src/package.rs` | Registers the helper's package with Windows |
 | `src-tauri/src/pairs.rs` | Folder sync between two vaults: what to do (`plan`), doing it, checking it |
 | `src/lib/generate.ts`, `words.ts` | Passwords, passphrases and usernames. The word list is the EFF's long list (CC BY 3.0 US) |
+| `src-tauri/src/files.rs` | Attached files and Sends |
+| `src-tauri/src/health.rs` | Weak, reused and leaked passwords |
+| `src-tauri/src/portable.rs` | Import and export |
+| `src-tauri/src/alias.rs` | Email aliases from addy.io, SimpleLogin, DuckDuckGo, Fastmail, Firefox Relay and Forward Email |
+| `src-tauri/src/startup.rs` | Starting with Windows |
+| `src-tauri/src/agents/browser.rs`, `browser-extension/` | Filling logins in Chrome, Edge and Brave |
 | `src-tauri/src/tray.rs` | Tray icon, and closing to the tray |
 | `src-tauri/src/vault.rs` | Holds decrypted items and masks hidden values before the window sees them |
 | `src-tauri/src/clipboard.rs` | Keeps copies out of Win+V history and clears them later if unchanged |
@@ -149,9 +157,42 @@ Build: `cargo build --release` in `agent-cli`, then copy `vault-agent.exe` and `
 
 ## Not done yet
 
-- Items that ask for the master password again. They are listed but stay closed. The same goes for editing items whose password the organization hides.
-- Attachments, and self-hosted servers.
-- Email alias services in the generator. Each needs its own account key.
+- Editing items whose password the organization hides.
+- Self-hosted servers, the archive, and two-step login with a passkey or Duo.
+- Sends for named email addresses are listed but can't be made or changed.
+- Browser filling in Firefox.
+
+## Items that ask for the master password again
+
+They open with the master password, one at a time, and close when another item is chosen, after a change, or when the vault locks. Their hidden values are only decrypted then. Agents, passkeys, folder sync and browser filling never use them.
+
+## Files and Sends
+
+- Bitwarden stores files only for accounts with Premium or a paid organization. Files are encrypted by rbw before they leave the computer. Files stored in Bitwarden's oldest format can't be opened here.
+- A free account can send text, up to 687 bytes. File Sends need Premium. A Send's link opens it for anyone, so set a password for anything that matters.
+
+## Password checks
+
+Weak (zxcvbn, below 3 of 4), reused, and websites saved with `http` are worked out on the computer. Leaks are only looked up on request, at [Have I Been Pwned](https://haveibeenpwned.com/Passwords): it gets the first 5 of 40 characters of each password's SHA-1 fingerprint.
+
+## Import and export
+
+- Export: Bitwarden's JSON with a password, plain JSON, or CSV (logins and notes). Personal items only, without files, Sends and trash. It always asks for the master password.
+- Import: those same files, and CSV from Chrome, Edge, Firefox, 1Password, LastPass, KeePass and Dashlane. Columns the app doesn't know become hidden fields. Items that are already there word for word are left out unless asked for. Exports locked to one Bitwarden account can't be read.
+
+## Browser filling
+
+Settings, Browser filling writes the extension to the app's data folder and registers `vault-agent.exe` as its native messaging host, for this Windows user. The person loads the folder once per browser in developer mode and connects it, confirmed with Windows Hello.
+
+- Alt+Shift+V or a click on the extension lists the logins saved for the page's website. A click or Enter fills one. Nothing is filled by itself.
+- Matching follows Bitwarden's rules: base domain (public suffix list) unless the item says host, starts with, exact or never. Regular expressions are not supported and never match. A login saved with `https` is not offered on an `http` page.
+- The extension only has a right to the tab it was opened on. The app matches the website again before it hands over a password, and the script checks the page's origin before filling, so frames from other websites get nothing.
+- Each browser profile has a random key of its own; the app keeps only its SHA-256. The app answers only its own helper, started by a browser that no other program steers.
+- Once filled, the page and other extensions can read the login, like with any password manager. An agent that controls your browser could too.
+
+## Starting with Windows
+
+Off by default. It adds one entry to the current user's `Run` key and starts in the tray, with all vaults locked.
 
 ## Passkeys for Windows
 

@@ -5,7 +5,7 @@ import { totp } from './totp'
 import { webUrl } from './web'
 import { HELD, live, native, type AgentPrompt, type AgentSide, type AgentState, type EngineInfo, type Pair, type PairReport, type PairSide, type PasskeyPrompt, type Reply, type Vault } from './live'
 import { compare, invert, relabel, snap, toOps, type Op, type Patch, type Snap } from './changes'
-import { derive, type Account, type Engine, type Item, type ItemType, type Org, type Place, type Scope } from './types'
+import { derive, type Account, type Engine, type Item, type ItemType, type Org, type Place, type Scope, type Send, type SendDraft } from './types'
 
 export type SortKey = 'name' | 'user' | 'where' | 'changed'
 export interface Dest { kind: 'nofolder' | 'folder' | 'col'; owner: string; path: string }
@@ -18,7 +18,7 @@ export type Dialog =
   | { kind: 'movePlace'; place: 'folder' | 'col'; owner: string; path: string }
   | { kind: 'purge'; ids: string[] }
   | { kind: 'discard'; next: () => void }
-  | { kind: 'addAccount' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'generator' } | { kind: 'pairs' } | { kind: 'agents' } | { kind: 'agentSetup'; item: Item } | { kind: 'pair'; from: Place }
+  | { kind: 'addAccount' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'generator' } | { kind: 'pairs' } | { kind: 'agents' } | { kind: 'sends' } | { kind: 'health' } | { kind: 'portable' } | { kind: 'browser' } | { kind: 'agentSetup'; item: Item } | { kind: 'pair'; from: Place }
 export interface TreeEdit { mode: 'new' | 'rename'; place: 'folder' | 'col'; owner: string; path: string }
 export type Drag = { kind: 'items'; ids: string[] } | { kind: 'place'; place: 'folder' | 'col'; owner: string; path: string }
 
@@ -42,6 +42,9 @@ class Store {
   orgs = $state<Org[]>(start.orgs)
   places = $state<Place[]>(start.places)
   items = $state<Item[]>(start.items)
+  sends = $state<Send[]>([])
+  /** Vaults that may store files. */
+  premium = $state<Record<string, boolean>>({})
 
   scope = $state<Scope>({ kind: 'all' })
   deep = $state(true)
@@ -54,6 +57,8 @@ class Store {
   resume = $state<string | null>(null)
   sel = $state<string[]>([])
   active = $state<string | null>(null)
+  /** The item whose master password question was answered, as it is when closed. */
+  private shut: Item | null = null
   private anchor: string | null = null
 
   open = $state<Record<string, boolean>>({ 'v:personal': true, 'v:work': true, 'v:club': true, 'folder:personal:Home': true, 'col:org-lark:Infrastructure': true })
@@ -493,6 +498,72 @@ class Store {
     if (!this.results.some((x) => x.id === next.id)) this.showItem(this.itemById.get(next.id)!)
     this.active = next.id
   }
+  /** Opens an item that asks for the master password again. Returns why it failed, if it did. */
+  async openItem(i: Item, password: string): Promise<string | null> {
+    this.closeItem()
+    try {
+      const x = await live.openItem(i, password), n = this.items.findIndex((y) => y.id === i.id)
+      if (n < 0 || this.active !== i.id) { void live.closeItem(i.acc); return null }
+      this.shut = $state.snapshot(this.items[n]) as Item
+      this.items[n] = x
+      return null
+    } catch (e) { this.selfLocked(i.acc, e); return String(e) }
+  }
+  closeItem() {
+    const x = this.shut
+    if (!x) return
+    this.shut = null
+    void live.closeItem(x.acc)
+    const n = this.items.findIndex((y) => y.id === x.id)
+    if (n >= 0) this.items[n] = x
+  }
+  /** Follows the selected item, so an opened one closes when the person moves on. */
+  moved(active: string | null) { if (this.shut && this.shut.id !== active) this.closeItem() }
+
+  /** Saves a key as a new login. Returns the item, or why it failed. */
+  async keepKey(acc: string | undefined, name: string, key: string): Promise<Item | string> {
+    if (!acc) return 'Unlock a vault that opens with rbw first.'
+    if (this.saving) return 'Still saving the last change. Try again in a moment.'
+    const item: Item = { id: 'new', acc, type: 'login', name, data: { password: key }, uris: [], notes: '', fields: [], folder: null, org: null, cols: [], fav: false, created: 0, changed: 0, history: [], deleted: null }
+    const x = await this.act(acc, () => live.saveItem(item, true), true)
+    return typeof x === 'string' ? x : this.itemById.get(x.made.get(`${acc}:new`) ?? '') ?? 'The key was saved, but could not be found again. Choose it above.'
+  }
+
+  // ---------- attached files
+  async saveFile(i: Item, file: string) {
+    this.say('Fetching the file…', { until: 1 })
+    try { const n = await live.fileSave(i, file); if (n) this.say(`${n} saved`); else this.toast = null } catch (e) { this.say(String(e)); this.selfLocked(i.acc, e) }
+  }
+  async addFile(i: Item) {
+    if (this.blocked([i.acc])) return
+    let none = false
+    const x = await this.act(i.acc, async () => { const r = await live.fileAdd(i); if (!r) { none = true; throw 'none' } return r }, true)
+    if (none) return
+    this.say(typeof x === 'string' ? `Not added: ${x}` : `${x.name} added`)
+  }
+  async removeFile(i: Item, file: string, name: string) {
+    if (this.blocked([i.acc])) return
+    if (typeof (await this.act(i.acc, () => live.fileRemove(i, file))) !== 'string') this.say(`${name} deleted`)
+  }
+
+  // ---------- Sends
+  /** Returns why it failed, if it did. A new one's link is copied at once. */
+  async saveSend(acc: string, old: Send | null, d: SendDraft, withFile: boolean): Promise<string | null> {
+    const x = await this.act(acc, () => live.sendSave(acc, old, d, withFile), true)
+    if (typeof x === 'string') return x
+    if (!old && x.id) await this.copySend(acc, x.id, `${d.name} created. Link copied.`); else this.say(`${d.name} saved`)
+    return null
+  }
+  async copySend(acc: string, id: string, text = 'Link copied') { try { await live.sendCopy(acc, id); this.say(text) } catch (e) { this.say(String(e)) } }
+  async removeSend(x: Send) { if (!this.blocked([x.acc]) && typeof (await this.act(x.acc, () => live.change(x.acc, [{ op: 'removeSends', ids: [x.id] }]))) !== 'string') this.say(`${x.name} deleted. Its link no longer works.`) }
+
+  /** Returns why it failed, if it did. */
+  async runImport(acc: string, doubles: boolean): Promise<string | null> {
+    const x = await this.act(acc, () => live.importRun(acc, doubles), true)
+    if (typeof x === 'string') return x
+    this.say(x.added === x.wanted ? `${s(x.added, 'item')} imported to ${this.acc(acc).name}` : `Bitwarden kept ${x.added} of ${s(x.wanted, 'item')}. Check ${this.acc(acc).name} before you delete the file.`)
+    return null
+  }
   private each(ids: string[], fn: (i: Item) => void) { const set = new Set(ids); for (const i of this.items) if (set.has(i.id)) fn(i) }
   private label = (ids: string[]) => (ids.length === 1 ? this.itemById.get(ids[0])!.name : s(ids.length, 'item'))
   favorite(ids: string[]) {
@@ -827,6 +898,8 @@ class Store {
     this.items = this.items.filter((i) => i.acc !== id)
     this.places = this.places.filter((p) => p.owner !== id && !orgs.has(p.owner))
     this.orgs = this.orgs.filter((o) => o.acc !== id)
+    this.sends = this.sends.filter((x) => x.acc !== id)
+    if (this.shut?.acc === id) this.shut = null
   }
   private fill(id: string, v: Vault, pair = false) {
     if (!pair) this.pairSoon()
@@ -837,6 +910,9 @@ class Store {
     this.orgs = [...this.orgs.filter((o) => o.acc !== id), ...v.orgs]
     this.places = [...this.places.filter((p) => !mine.has(p.owner)), ...v.places]
     this.items = [...this.items.filter((i) => i.acc !== id), ...v.items]
+    this.sends = [...this.sends.filter((x) => x.acc !== id), ...v.sends]
+    this.premium[id] = v.premium
+    if (this.shut?.acc === id && !this.itemById.get(this.shut.id)?.opened) this.shut = null
     if (this.scope.kind === 'place' && !this.placeExists(this.scope)) this.scope = { kind: 'vault', acc: id }
     if (this.active && !this.itemById.has(this.active)) this.active = null
     this.sel = this.sel.filter((x) => this.itemById.has(x))

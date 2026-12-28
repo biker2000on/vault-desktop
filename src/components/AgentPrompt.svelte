@@ -22,6 +22,12 @@
     {#key acc.id}<Unlock account={acc} bare />{/key}
   </Modal>
 {:else if p.stage === 'allow' && (p.kind === 'import' || p.kind === 'switch')}{#key p.id}<AgentImport {p} />{/key}
+{:else if p.stage === 'allow' && p.kind === 'browser'}
+  <Modal title="Connect {who} to your vaults?" onclose={deny} width={460}>
+    <p>The Vault Desktop extension in {who} will be able to fill logins on the websites they are saved for, while your vaults are unlocked. It fills one only when you click it.</p>
+    <p class="err">Only allow this if you just clicked Connect in {who}.</p>
+    {#snippet footer()}<button class="btn" onclick={deny}>Deny</button><button class="btn primary" disabled={sent} onclick={allow}>{sent ? 'Confirm in Windows Hello…' : 'Connect'}</button>{/snippet}
+  </Modal>
 {:else if p.stage === 'allow'}
   <Modal {title} onclose={deny} width={520}>
     {#if p.kind === 'request'}<p>The key will be sent to <b>{host}</b>. {who} gets the answer, not the key.</p><pre>{p.detail}</pre>

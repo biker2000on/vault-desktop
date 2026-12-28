@@ -1,11 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agents;
+mod alias;
 mod clipboard;
 mod engine;
+mod files;
+mod health;
 mod package;
 mod pairs;
 mod passkeys;
+mod portable;
+mod startup;
 mod totp;
 mod tray;
 mod vault;
@@ -22,11 +27,13 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Emitter, Manager, State};
-use vault::{Draft, Vault, View};
+use vault::{Draft, Item, Vault, View};
 
 struct Open {
     session: Arc<Secret>,
     vault: Vault,
+    /// The one item whose master password question has been answered. Agents, passkeys and folder sync never see this copy.
+    item: Option<Item>,
 }
 #[derive(Default)]
 struct Slot {
@@ -45,6 +52,10 @@ struct Core {
     pairs: pairs::Pairs,
     agents: Arc<agents::Agents>,
     news: Mutex<Option<Box<dyn Fn(News) + Send + Sync>>>,
+    /// A file picked for a new Send. Only its name goes to the window.
+    picked: Mutex<Option<PathBuf>>,
+    /// What was read from a file, until the person says where it goes.
+    import: Mutex<Option<portable::Import>>,
 }
 /// Something changed that the window did not ask for.
 #[derive(Clone, Serialize)]
@@ -113,7 +124,7 @@ impl Core {
         let passkeys = Arc::new(passkeys::Passkeys::new(&dir));
         let pairs = pairs::Pairs::new(&dir);
         let agents = Arc::new(agents::Agents::new(&dir));
-        Self { dir, backends, passkeys, pairs, agents, news: Mutex::default(), accounts: Mutex::new(accounts), slots: Mutex::default(), queues: Mutex::default() }
+        Self { dir, backends, passkeys, pairs, agents, news: Mutex::default(), picked: Mutex::default(), import: Mutex::default(), accounts: Mutex::new(accounts), slots: Mutex::default(), queues: Mutex::default() }
     }
     fn engine(&self, a: &Account) -> &dyn Backend {
         self.backends.iter().find(|b| b.name() == a.engine).unwrap_or(&self.backends[0]).as_ref()
@@ -151,7 +162,9 @@ impl Core {
             return Err(LOCKED.into());
         }
         let keys = vault.passkeys();
-        s.open = Some(Open { session, vault });
+        // a changed item closes again
+        let item = s.open.take().and_then(|o| o.item).filter(|i| vault.item(&i.id).is_ok_and(|n| n.rev == i.rev && n.deleted.is_none()));
+        s.open = Some(Open { session, vault, item });
         drop(slots);
         self.passkeys.learned(id, keys);
         self.agents.look(id);
@@ -194,8 +207,11 @@ impl Core {
         };
         let b = self.engine(&a);
         let done = f(b, &a, &session).and_then(|t| Ok((Vault::read(b.load(&a, &session)?), t)));
-        let ((v, view), t) = done.inspect_err(|e| if e == engine::SELF_LOCKED { self.next(id); })?;
+        let ((v, mut view), t) = done.inspect_err(|e| if e == engine::SELF_LOCKED { self.next(id); })?;
         self.store(id, turn, session, v)?;
+        if let Some(i) = self.slots.lock().unwrap().get(id).and_then(|s| s.open.as_ref()?.item.as_ref().map(Item::masked)) {
+            if let Some(x) = view.items.iter_mut().find(|x| x.id == i.id) { *x = i }
+        }
         Ok((view, t))
     }
     fn sync(&self, id: &str) -> Result<View> {
@@ -207,11 +223,40 @@ impl Core {
     fn peek<T>(&self, id: &str, f: impl FnOnce(&Vault) -> Result<T>) -> Result<T> {
         f(&self.slots.lock().unwrap().get(id).and_then(|s| s.open.as_ref()).ok_or(LOCKED)?.vault)
     }
+    /// The same for one item, using the opened copy when there is one. Only for what the person does in the window.
+    fn look<T>(&self, id: &str, item: &str, f: impl FnOnce(&Item) -> Result<T>) -> Result<T> {
+        let slots = self.slots.lock().unwrap();
+        let o = slots.get(id).and_then(|s| s.open.as_ref()).ok_or(LOCKED)?;
+        f(match &o.item { Some(i) if i.id == item => i, _ => o.vault.item(item)? })
+    }
+    /// Opens an item that asks for the master password again. Another one that was open closes.
+    fn open_item(&self, id: &str, item: &str, password: &Secret) -> Result<Item> {
+        let turn = self.turn(id);
+        let mut raw = self.export_open(id, &[item.into()], password, false)?;
+        let mut slots = self.slots.lock().unwrap();
+        let s = slots.entry(id.into()).or_default();
+        let o = s.open.as_mut().filter(|_| s.turn == turn).ok_or(LOCKED)?;
+        let i = raw.first().and_then(|v| o.vault.item(item).ok()?.open(v)).ok_or("That item could not be read.");
+        raw.iter_mut().for_each(vault::wipe);
+        let i = i?;
+        let shown = i.masked();
+        o.item = Some(i);
+        Ok(shown)
+    }
+    fn close_item(&self, id: &str) {
+        if let Some(o) = self.slots.lock().unwrap().get_mut(id).and_then(|s| s.open.as_mut()) { o.item = None }
+    }
+    fn export_open(&self, id: &str, items: &[String], password: &Secret, skip: bool) -> Result<Vec<serde_json::Value>> {
+        let (a, q) = (self.account(id)?, self.queue(id));
+        let _one = q.lock().unwrap();
+        self.peek(id, |_| Ok(()))?;
+        self.engine(&a).export_open(&a, items, password, skip)
+    }
     /// Adds an item, or saves changes to one. The new item's id comes back as `new`.
     fn save_item(&self, id: &str, item: Option<&str>, draft: &Draft) -> Result<Changed> {
         let ops = match item {
             None => draft.create()?,
-            Some(i) => self.peek(id, |v| v.item(i)?.edit(draft))?,
+            Some(i) => self.look(id, i, |x| x.edit(draft))?,
         };
         self.change(id, &ops)
     }
@@ -325,8 +370,7 @@ impl Core {
         }))
     }
     fn secret(&self, id: &str, item: &str, key: &str) -> Result<Secret> {
-        let slots = self.slots.lock().unwrap();
-        slots.get(id).and_then(|s| s.open.as_ref()).ok_or(LOCKED)?.vault.item(item)?.secret(key)
+        self.look(id, item, |i| i.secret(key))
     }
     fn code(&self, id: &str, item: &str) -> Result<CodeNow> {
         let key = self.secret(id, item, "totp")?;
@@ -409,6 +453,15 @@ async fn change(app: App<'_>, id: String, ops: serde_json::Value) -> Result<Chan
 #[tauri::command]
 async fn save_item(app: App<'_>, id: String, item: Option<String>, draft: Draft) -> Result<Changed> {
     slow(&app, move |c| c.save_item(&id, item.as_deref(), &draft)).await
+}
+#[tauri::command]
+async fn item_open(app: App<'_>, id: String, item: String, password: String) -> Result<Item> {
+    let password = Secret::new(password);
+    slow(&app, move |c| c.open_item(&id, &item, &password)).await
+}
+#[tauri::command]
+fn item_close(app: App<'_>, id: String) {
+    app.close_item(&id);
 }
 #[tauri::command]
 async fn transfer(app: App<'_>, from: String, ids: Vec<String>, to: String, at: Target, keep: bool) -> Result<Moved> {
@@ -545,7 +598,7 @@ fn main() {
     let app = tauri::Builder::default();
     // Two copies would share the programs that hold the vaults open. Test builds must be able to run next to the real app.
     #[cfg(not(debug_assertions))]
-    let app = app.plugin(tauri_plugin_single_instance::init(|app, _, _| tray::open(app)));
+    let app = app.plugin(tauri_plugin_single_instance::init(|app, args, _| if !args.iter().any(|a| a == startup::HIDDEN) { tray::open(app) }));
     app.setup(|app| {
             #[allow(unused_mut)]
             let mut dir = app.path().app_local_data_dir()?.join("vaults");
@@ -557,8 +610,12 @@ fn main() {
             app.manage(core.clone());
             let w = app.get_webview_window("main").ok_or("no window")?;
             tray::setup(app, &w)?;
+            if !std::env::args().any(|a| a == startup::HIDDEN) { w.show()? }
+            startup::mend();
             let (to, hwnd) = (app.handle().clone(), w.hwnd().map_or(0, |h| h.0 as usize));
             *core.news.lock().unwrap() = Some(Box::new(move |n| { let _ = to.emit("news", n); }));
+            let to = app.handle().clone();
+            *core.agents.up.lock().unwrap() = Some(Box::new(move || tray::open(&to)));
             let (to, front) = (app.handle().clone(), w.clone());
             core.agents.start(&core, hwnd, Box::new(move |p, raise| {
                 let _ = to.emit("agent", p);
@@ -583,7 +640,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![boot, add_account, remove_account, unlock, answer, cancel, sync, change, save_item, transfer, set_engine, lock, reveal, code, copy_held, copy_secret, passkeys_state, passkeys_set, passkeys_settings, open_website, passkey_prompt, passkey_answer, tray::stay_in_tray, pairs, pair_preview, pair_add, pair_run, pair_remove, agents_state, agents_set, agents_share, agents_drop_rule, agents_stop, agent_prompt, agent_answer])
+        .invoke_handler(tauri::generate_handler![boot, add_account, remove_account, unlock, answer, cancel, sync, change, save_item, transfer, set_engine, lock, reveal, code, copy_held, copy_secret, passkeys_state, passkeys_set, passkeys_settings, open_website, passkey_prompt, passkey_answer, tray::stay_in_tray, pairs, pair_preview, pair_add, pair_run, pair_remove, agents_state, agents_set, agents_share, agents_drop_rule, agents_stop, agent_prompt, agent_answer, item_open, item_close, files::file_save, files::file_add, files::file_remove, files::send_pick, files::send_save, files::send_text, files::send_copy, startup::starts_with_windows, startup::start_with_windows, health::health_check, health::health_leaks, portable::export_vault, portable::import_read, portable::import_unlock, portable::import_run, portable::import_cancel, alias::alias_make, agents::browser::browser_state, agents::browser::browser_set, agents::browser::browser_forget, agents::browser::browser_folder])
         .build(tauri::generate_context!())
         .expect("error while running Vault Desktop")
         .run(|app, e| if let tauri::RunEvent::Exit = e { app.state::<Arc<Core>>().close() });

@@ -11,6 +11,11 @@
   import AgentsDialog from './AgentsDialog.svelte'
   import AgentSetup from './AgentSetup.svelte'
   import Generator from './Generator.svelte'
+  import SendsDialog from './SendsDialog.svelte'
+  import HealthDialog from './HealthDialog.svelte'
+  import PortableDialog from './PortableDialog.svelte'
+  import BrowserDialog from './BrowserDialog.svelte'
+  import StartSetting from './StartSetting.svelte'
   const d = $derived(store.dialog)
   const close = () => { store.dialog = null }
   let name = $state(''), email = $state(''), server = $state('bitwarden.com'), engine = $state<Engine>('rbw'), tried = $state(false), failed = $state('')
@@ -61,6 +66,10 @@
 {:else if d?.kind === 'pair'}<PairDialog from={d.from} />
 {:else if d?.kind === 'pairs'}<PairsDialog />
 {:else if d?.kind === 'agents'}<AgentsDialog />
+{:else if d?.kind === 'sends'}<SendsDialog />
+{:else if d?.kind === 'health'}<HealthDialog />
+{:else if d?.kind === 'portable'}<PortableDialog />
+{:else if d?.kind === 'browser'}<BrowserDialog />
 {:else if d?.kind === 'agentSetup'}<AgentSetup item={d.item} />
 {:else if d?.kind === 'generator'}<Modal title="Generator" onclose={close} width={480}><Generator /></Modal>
 {:else if d?.kind === 'purge'}
@@ -92,9 +101,9 @@
     <label class="set"><span>Clear clipboard after</span><select bind:value={store.prefs.clearAfter} onchange={save}><option value={10}>10 seconds</option><option value={30}>30 seconds</option><option value={60}>1 minute</option><option value={0}>Never</option></select></label>
     <label class="set"><span>Lock all vaults when idle for</span><select bind:value={store.prefs.lockAfter} onchange={save}><option value={5}>5 minutes</option><option value={15}>15 minutes</option><option value={60}>1 hour</option><option value={0}>Never</option></select></label>
     <label class="set"><span>Compact rows</span><input type="checkbox" bind:checked={store.prefs.compact} onchange={save} /></label>
-    {#if store.native}<label class="set"><span>Keep running in the tray when closed</span><input type="checkbox" bind:checked={store.prefs.tray} onchange={save} /></label>{/if}
+    {#if store.native}<label class="set"><span>Keep running in the tray when closed</span><input type="checkbox" bind:checked={store.prefs.tray} onchange={save} /></label><StartSetting />{/if}
     {#if store.real}{#each store.accounts as a (a.id)}<label class="set"><span>{a.name} opens with</span><select value={a.engine} onchange={(e) => store.setEngine(a.id, e.currentTarget.value as Engine)}><option value="rbw">rbw: can make changes</option><option value="bw">bw: read-only</option></select></label>{/each}{/if}
-    {#if store.real}<div class="set"><span>Folder sync between vaults</span><button class="btn" onclick={() => (store.dialog = { kind: 'pairs' })}>{store.pairs.length ? `Show ${store.pairs.length}` : 'Show'}</button></div><div class="set"><span>Agent access</span><button class="btn" onclick={() => (store.dialog = { kind: 'agents' })}>{store.agents?.on ? 'On' : 'Set up'}</button></div><PasskeySetting />{/if}
+    {#if store.real}<div class="set"><span>Folder sync between vaults</span><button class="btn" onclick={() => (store.dialog = { kind: 'pairs' })}>{store.pairs.length ? `Show ${store.pairs.length}` : 'Show'}</button></div><div class="set"><span>Agent access</span><button class="btn" onclick={() => (store.dialog = { kind: 'agents' })}>{store.agents?.on ? 'On' : 'Set up'}</button></div><div class="set"><span>Browser filling</span><button class="btn" onclick={() => (store.dialog = { kind: 'browser' })}>Set up</button></div><div class="set"><span>Import and export</span><button class="btn" onclick={() => (store.dialog = { kind: 'portable' })}>Open</button></div><PasskeySetting />{/if}
     <div class="set"><span>Keyboard shortcuts</span><button class="btn" onclick={() => (store.dialog = { kind: 'shortcuts' })}>Show</button></div>
     {#if store.native}<div class="set"><span>{store.real ? 'Demo data' : 'You are looking at demo data'}</span><button class="btn" onclick={() => store.setDemo(store.real)}>{store.real ? 'Open the demo' : 'Go to my vaults'}</button></div>{/if}
     {#if !store.real}<div class="set"><span>Demo changes</span><button class="btn" onclick={() => store.reset()}>Reset</button></div>{/if}

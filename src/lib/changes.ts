@@ -13,6 +13,7 @@ export type Op =
   | { op: 'addCollection'; ref: string; org: string; path: string; like: string | null }
   | { op: 'renameCollections'; org: string; changes: { id: string; path: string }[] }
   | { op: 'removeCollections'; org: string; ids: string[] }
+  | { op: 'removeSends'; ids: string[] }
 
 export type Spot = Pick<Item, 'folder' | 'cols' | 'fav' | 'deleted'>
 /** One vault's changes: each entry holds the state before and after, or null where it did not exist. */

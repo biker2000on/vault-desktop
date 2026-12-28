@@ -44,7 +44,7 @@ let fail = 0
     await add('two@example.com', 'Work vault'); await pw('demo-pass'); await p.getByLabel('Two-step login with').waitFor(); await p.getByRole('button', { name: 'Continue' }).click(); await p.getByLabel('Two-step login code').fill('123456'); await p.keyboard.press('Enter'); await p.locator('#items').getByText('Main router').waitFor()
     await p.keyboard.press('Control+k'); await p.keyboard.type('router'); await has('2 matches'); await p.keyboard.press('Escape')
   })
-  await t('re-prompt items stay closed', async () => { await p.getByRole('treeitem', { name: /^Home vault/ }).click(); await p.locator('#items').getByText('Bank').click(); await has(/asks for your master password again/); await p.keyboard.press('Control+p'); await has(/Open it in Bitwarden for now/) })
+  await t('re-prompt items stay closed', async () => { await p.getByRole('treeitem', { name: /^Home vault/ }).click(); await p.locator('#items').getByText('Bank').click(); await has(/asks for your master password again/); await p.keyboard.press('Control+p'); await has(/Switch this vault to rbw in Settings to open it here/) })
   await t('sync works', async () => { await p.waitForFunction(() => !document.querySelector('.spin')).catch(() => {}); await p.getByRole('button', { name: 'Sync all vaults' }).click(); await has('2 vaults synced') })
   await t('locking inside a collection empties the window', async () => {
     await p.locator('[role=treeitem][title="House/Streaming"], [role=treeitem][title="House"]').first().click(); await p.keyboard.press('Control+l'); await h1('Unlock Home vault')

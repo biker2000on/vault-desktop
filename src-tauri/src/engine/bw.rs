@@ -314,7 +314,7 @@ impl Backend for Bw {
             Err(_) => LISTS.iter().map(|args| self.list(&home, s, args, &[])).collect::<Result<Vec<_>>>()?,
         };
         let (orgs, collections, folders) = (l.pop().unwrap(), l.pop().unwrap(), l.pop().unwrap());
-        Ok(Raw { items: l.into_iter().flatten().collect(), folders, collections, orgs })
+        Ok(Raw { items: l.into_iter().flatten().collect(), folders, collections, orgs, ..Default::default() })
     }
 
     fn lock(&self, a: &Account) {

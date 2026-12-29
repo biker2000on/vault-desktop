@@ -1,57 +1,13 @@
 //! Starts a program that needs a key, with the key in its environment. The agent talks to it through us.
 use super::*;
+use super::common::{good_name, line, resolve, Job};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use std::{os::windows::process::CommandExt, process::{Child, Command, Stdio}, sync::mpsc};
-use windows::Win32::System::JobObjects::*;
+use std::{os::windows::process::CommandExt, process::{Command, Stdio}, sync::mpsc};
 
-/// Ends a program together with everything it started.
-pub struct Job(HANDLE);
-unsafe impl Send for Job {}
-unsafe impl Sync for Job {}
-impl Job {
-    pub fn around(c: &Child) -> Result<Job> {
-        let make = || unsafe {
-            let j = Job(CreateJobObjectW(None, None)?);
-            let mut i = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            i.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            SetInformationJobObject(j.0, JobObjectExtendedLimitInformation, &i as *const _ as *const _, size_of_val(&i) as u32)?;
-            AssignProcessToJobObject(j.0, HANDLE(c.as_raw_handle()))?;
-            windows::core::Result::Ok(j)
-        };
-        make().map_err(|e| format!("Could not start it safely: {}", e.message()))
-    }
-    pub fn end(&self) {
-        unsafe { let _ = TerminateJobObject(self.0, 1); }
-    }
-}
-impl Drop for Job {
-    fn drop(&mut self) {
-        unsafe { let _ = CloseHandle(self.0); }
-    }
-}
-/// The file a command name stands for, so that the person approves exactly that file.
-pub fn resolve(name: &str, cwd: &Path) -> Result<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = if name.contains(['/', '\\']) { vec![cwd.into()] } else { std::env::split_paths(&path).collect() };
-    let has = Path::new(name).extension().is_some_and(|e| ["exe", "cmd", "bat", "com"].contains(&e.to_string_lossy().to_lowercase().as_str()));
-    let ends: &[&str] = if has { &[""] } else { &[".exe", ".cmd", ".bat"] };
-    dirs.iter().flat_map(|d| ends.iter().map(move |e| d.join(format!("{name}{e}")))).find(|p| p.is_file()).ok_or(format!("The program {name} was not found."))
-}
-/// A command the way the person gets to see it.
-pub fn line(exe: &Path, args: &[impl AsRef<str>]) -> String {
-    let show = |w: &str| if w.is_empty() || w.contains([' ', '"', '\t', '\n']) { format!("{w:?}") } else { w.to_string() };
-    std::iter::once(show(&exe.to_string_lossy())).chain(args.iter().map(|a| show(a.as_ref()))).collect::<Vec<_>>().join(" ")
-}
 pub fn folder(q: &Value) -> Result<PathBuf> {
     let cwd = PathBuf::from(q["cwd"].as_str().unwrap_or_default());
     if cwd.is_absolute() && cwd.is_dir() { Ok(cwd) } else { Err("That folder doesn't exist.".into()) }
 }
-pub fn good_name(n: &str) -> bool {
-    // these decide what other programs load or where they look, so they can't be a place for a key
-    let risky = ["path", "pathext", "comspec", "systemroot", "node_options", "pythonpath", "pythonstartup"];
-    !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !risky.contains(&n.to_lowercase().as_str())
-}
-
 impl Call<'_> {
     pub(super) fn run(&self, q: &Value) -> Result<()> {
         let cwd = folder(q)?;

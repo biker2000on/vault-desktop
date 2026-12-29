@@ -163,6 +163,18 @@ Test: `node tests/live-fnox.cjs <playwright path> <folder with fnox.exe>`.
 
 Build: `cargo build --release` in `agent-cli`, then copy `vault-agent.exe` and `provider.lua` to `src-tauri/agent/`. Test: `cargo build` in `agent-cli`, a debug build of the app, then `node tests/live-agents.cjs <playwright path>`. `node tests/live-agent-sync.cjs <playwright path>` plays two computers with one account. Run at most two desktop suites at a time.
 
+## Virtual machines
+
+Claude and fnox in a VMware virtual machine can use the vaults on the host PC. Under **Settings > Virtual machines**, add the machine, then run the command it shows inside the machine and pick what it may use.
+
+- Only `vault-agent` goes in the machine (`scoop install biker2000on/vault-agent`), not the app or a vault. It uses VMware's own channel to the host, not the network, and needs VMware Tools.
+- Everything on that channel is encrypted with a key that only the machine and this PC hold (Noise, `NNpsk0`). Windows protects it on both sides. A copy of a paired machine has the key too, so pair after cloning.
+- A machine can only use what you picked for it, and only while agents may use that at all. Approvals never carry over between machines.
+- A program that needs a key gets the real one inside the machine, and the host has to believe what the machine says it runs. That's why a program there can be allowed until the vault locks, but not for good.
+- `http_request` and `connect` are sent from the host, so the key stays there. They can't reach what only the machine can, such as a client's network behind a VPN. Use `run` for that.
+- Importing keys and signing in to websites only works on the host.
+- **Stop** and quitting the app ask the machine to end the program. If the line is broken at that moment, the program keeps running.
+
 ## Not done yet
 
 - Editing items whose password the organization hides.

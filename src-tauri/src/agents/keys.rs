@@ -210,9 +210,9 @@ fn rewire(s: &Value, helper: &str, keys: &[(Spot, String)]) -> Result<Value> {
     if s["command"].is_string() {
         if keys.iter().any(|k| !matches!(k.0, Spot::Env(_))) { return Err("its key is part of the command, which can't be done yet".into()) }
         args.push("run".into());
-        for (k, r) in keys { if let Spot::Env(n) = k { if !run::good_name(n) { return Err(format!("{n} can't hold a key here")) } args.extend(["--env".into(), format!("{n}={r}")]) } }
+        for (k, r) in keys { if let Spot::Env(n) = k { if !common::good_name(n) { return Err(format!("{n} can't hold a key here")) } args.extend(["--env".into(), format!("{n}={r}")]) } }
         for (n, v) in s["env"].as_object().into_iter().flatten().filter(|(n, _)| !keys.iter().any(|k| k.0 == Spot::Env(n.to_string()))) {
-            if !run::good_name(n) { return Err(format!("it sets {n}, which can't be passed on")) }
+            if !common::good_name(n) { return Err(format!("it sets {n}, which can't be passed on")) }
             args.extend(["--set".into(), format!("{n}={}", v.as_str().ok_or("one of its settings isn't text")?)]);
         }
         args.extend(["--".into(), s["command"].as_str().unwrap().into()]);
@@ -433,7 +433,7 @@ fn with_secrets(old: &str, refs: &[(&str, String)]) -> Result<String> {
     for (n, r) in refs {
         if all.contains_key(n) { return Err(format!("fnox.toml already has {n}, so nothing was changed.")) }
         let mut t = InlineTable::new();
-        t.insert("provider", fnox::PROVIDER.into());
+        t.insert("provider", common::PROVIDER.into());
         t.insert("value", r.as_str().into());
         // the default is to run the command without the key
         t.insert("if_missing", "error".into());

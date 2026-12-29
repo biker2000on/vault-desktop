@@ -43,7 +43,7 @@
         <ul>{#each g.live as l (l.id)}<li><span class="tx"><b class="cut">{items(l.keys)}</b><span class="mut cut" title={l.target}>{verb[l.kind]} {first(l.target)}, started by {l.who} {since(l.at)}</span></span><button class="btn" onclick={() => act(() => live.agentsStop(l.id))}>Stop</button></li>{/each}</ul>
         <p class="mut">These keep running when the vault locks.</p></section>{/if}
       {#if g.rules.length}<section><h3>Always allowed</h3>
-        <ul>{#each g.rules as r (r.id)}<li><span class="tx"><b class="cut">{items(r.keys)}</b><span class="mut cut" title={r.target}>{verb[r.kind]} {first(r.target)}</span></span><button class="btn" disabled={busy} onclick={() => act(() => live.agentsDropRule(r.id))}>Ask again</button></li>{/each}</ul></section>{/if}
+        <ul>{#each g.rules as r (r.id)}<li><span class="tx"><b class="cut">{items(r.keys)}</b><span class="mut cut" title={r.target}>{verb[r.kind]} {first(r.target)}{r.vm ? `, for ${r.vm}` : ''}</span></span><button class="btn" disabled={busy} onclick={() => act(() => live.agentsDropRule(r.id))}>Ask again</button></li>{/each}</ul></section>{/if}
       {#if g.log.length}<section><h3>History</h3>
         <ul class="log">{#each g.log as e}<li><span class="tx"><span class="cut">{items(e.keys) || 'Nothing'}</span><span class="mut cut" title={e.target}>{verb[e.kind]} {first(e.target)}, by {e.who}</span></span><span class="when"><span class:err={e.how === 'declined'}>{outcome(e)}</span><span class="mut">{since(e.at)}</span></span></li>{/each}</ul></section>{/if}
     {/if}

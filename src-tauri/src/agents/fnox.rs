@@ -5,93 +5,18 @@
 //! us to run fnox instead (`fnox`), and gets the output with the keys blanked, like in `run`.
 use super::*;
 use crate::vault::wipe;
+use super::common::{about, is_agent, listed, passes_on, PROVIDER};
 use std::{os::windows::process::CommandExt, process::{Command, Stdio}};
-use windows::{
-    core::{PCWSTR, PWSTR},
-    Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation},
-    Win32::{Foundation::{LocalFree, HLOCAL}, System::{Diagnostics::Debug::ReadProcessMemory, Threading::*}, UI::Shell::CommandLineToArgvW},
-};
-
-/// The name `fnox-setup` gives us in fnox's settings.
-pub const PROVIDER: &str = "vault-desktop";
-/// Programs that show what they read to a language model.
-const AGENTS: [&str; 12] = ["claude", "codex", "gemini", "opencode", "goose", "aider", "grok", "agy", "antigravity", "copilot", "cursor-agent", "amp"];
 
 /// What we started fnox for: the keys the person allowed, by the reference fnox will ask with.
 pub type Given = HashMap<String, Secret>;
 
-pub struct About {
-    exe: PathBuf,
-    pub args: Vec<String>,
-    cwd: String,
-    /// The names of its environment variables, in capitals.
-    pub vars: Vec<String>,
-}
-/// How a program was started. Windows only keeps this in the program's own memory.
-pub fn about(pid: u32) -> Option<About> {
-    unsafe {
-        let p = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
-        let bytes = |at: usize, n: usize| { let mut b = vec![0u8; n]; ReadProcessMemory(p, at as _, b.as_mut_ptr() as _, n, None).ok().map(|_| b) };
-        let number = |at: usize| Some(usize::from_le_bytes(bytes(at, 8)?.try_into().ok()?));
-        let text = |at: usize| { let n = u16::from_le_bytes(bytes(at, 2)?.try_into().ok()?); let b = bytes(number(at + 8)?, n as usize)?; Some(String::from_utf16_lossy(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())) };
-        let read = || {
-            let mut i = [0usize; 6];
-            NtQueryInformationProcess(p, ProcessBasicInformation, i.as_mut_ptr() as _, 48, std::ptr::null_mut()).ok().ok()?;
-            let own = number(i[1] + 0x20)?;
-            let (mut b, mut n) = ([0u16; 1024], 1024);
-            QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).ok()?;
-            let line: Vec<u16> = text(own + 0x70)?.encode_utf16().chain([0]).collect();
-            let mut n_args = 0;
-            let list = CommandLineToArgvW(PCWSTR(line.as_ptr()), &mut n_args);
-            if list.is_null() { return None }
-            let args = (1..n_args as usize).map(|n| (*list.add(n)).to_string().unwrap_or_default()).collect();
-            LocalFree(Some(HLOCAL(list as _)));
-            let size = number(own + 0x3f0).filter(|n| *n <= 1 << 20)?;
-            let block = zeroize::Zeroizing::new(bytes(number(own + 0x80)?, size)?);
-            let wide = zeroize::Zeroizing::new(block.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<u16>>());
-            let vars = wide.split(|c| *c == 0).filter_map(|v| v.iter().position(|c| *c == b'=' as u16).filter(|n| *n > 0).map(|n| String::from_utf16_lossy(&v[..n]).to_uppercase())).collect();
-            Some(About { vars, exe: PathBuf::from(String::from_utf16_lossy(&b[..n as usize])), args, cwd: text(own + 0x38)?.trim_end_matches('\\').into() })
-        };
-        let r = read();
-        let _ = CloseHandle(p);
-        r
-    }
-}
-/// Whether fnox passes the keys on to a command, instead of handing them to whoever asked.
-fn passes_on(args: &[String]) -> bool {
-    let mut a = args.iter();
-    while let Some(x) = a.next() {
-        match x.as_str() {
-            "-c" | "--config" | "-P" | "--profile" | "--age-key-file" | "--if-missing" | "--write-profile" => { a.next(); }
-            x if x.starts_with('-') => {}
-            x => return ["exec", "x", "run", "proxy", "check"].contains(&x),
-        }
-    }
-    false
-}
-fn is_agent(name: &str, line: impl FnOnce() -> String) -> bool {
-    AGENTS.contains(&name) || (["node", "bun", "deno", "python", "python3", "uv"].contains(&name) && {
-        let l = line().to_lowercase().replace('\\', "/");
-        ["@anthropic-ai/", "@openai/codex", "@google/gemini-cli", "@github/copilot", "opencode-ai", "aider"].iter().any(|w| l.contains(w))
-    })
-}
-/// The secrets in fnox's own table that come from us: variable and reference. Only names, fnox reads no values for it.
-fn listed(table: &str) -> Vec<(String, String)> {
-    let mut lines = table.lines();
-    let Some(head) = lines.next() else { return vec![] };
-    let at = |w: &str| head.find(w).map(|n| head[..n].chars().count());
-    let (Some(kind), Some(key), Some(end)) = (at("Type"), at("Provider Key"), at("Description")) else { return vec![] };
-    let cut = |l: &str, a: usize, b: usize| l.chars().skip(a).take(b - a).collect::<String>().trim().to_string();
-    lines.filter(|l| cut(l, kind, key) == format!("provider ({PROVIDER})")).map(|l| (cut(l, 0, kind), cut(l, key, end))).collect()
-}
-
 impl Call<'_> {
     /// Turns references into keys. They hold no account, because that name differs between computers. An account in front,
     /// as `find_secrets` gives it, is ignored. Asks to unlock only while an item can't be found.
-    fn at_home(&self, u: &mut Use, refs: &[(String, String)]) -> Result<()> {
-        let g = self.agents();
+    pub(super) fn at_home(&self, u: &mut Use, refs: &[(String, String)]) -> Result<()> {
         loop {
-            let places = g.saved.lock().unwrap().places.clone();
+            let places = self.places();
             let mut accs: Vec<String> = places.iter().map(|p| p.acc.clone()).collect();
             accs.sort();
             accs.dedup();
@@ -136,7 +61,7 @@ impl Call<'_> {
         }
         let a = about(*pid).ok_or("Could not see how fnox was started.")?;
         let c = Call { who: "fnox".into(), ..*self };
-        let mut u = Use { kind: "fnox", target: format!("{}\nin {}", run::line(&a.exe, &a.args), a.cwd), once: !passes_on(&a.args), detail: "direct".into(), ..Default::default() };
+        let mut u = Use { kind: "fnox", target: format!("{}\nin {}", common::line(&a.exe, &a.args), a.cwd), once: !passes_on(&a.args), detail: "direct".into(), ..Default::default() };
         c.at_home(&mut u, &refs)?;
         give(c.allow(&mut u)?);
         Ok(())
@@ -146,7 +71,7 @@ impl Call<'_> {
         let cwd = run::folder(q)?;
         let words: Vec<&str> = q["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let (name, rest) = words.split_first().ok_or("Say which command to run, after two dashes.")?;
-        let exe = run::resolve("fnox", &cwd).map_err(|_| "fnox isn't installed, or Vault Desktop was started before it was.")?;
+        let exe = common::resolve("fnox", &cwd).map_err(|_| "fnox isn't installed, or Vault Desktop was started before it was.")?;
         let mut args = vec!["--no-daemon".to_string()];
         if let Some(p) = q["profile"].as_str() { args.extend(["--profile".into(), p.into()]) }
         let list = Command::new(&exe).args(&args).args(["--non-interactive", "--no-color", "list", "--full"]).current_dir(&cwd).stdin(Stdio::null()).creation_flags(0x0800_0000).output().map_err(|e| format!("Could not start fnox: {e}"))?;
@@ -154,9 +79,9 @@ impl Call<'_> {
         let refs = listed(&String::from_utf8_lossy(&list.stdout));
         if refs.is_empty() { return Err(format!("The fnox settings for this folder take nothing from Vault Desktop. Secrets need provider = \"{PROVIDER}\".")) }
         // otherwise fnox would start the command without a key it could not get
-        args.extend(["--if-missing".into(), "error".into(), "exec".into(), "--redact".into(), "--".into(), run::resolve(name, &cwd)?.display().to_string()]);
+        args.extend(["--if-missing".into(), "error".into(), "exec".into(), "--redact".into(), "--".into(), common::resolve(name, &cwd)?.display().to_string()]);
         args.extend(rest.iter().map(|s| s.to_string()));
-        let mut u = Use { kind: "fnox", target: format!("{}\nin {}", run::line(&exe, &args), cwd.display()), ..Default::default() };
+        let mut u = Use { kind: "fnox", target: format!("{}\nin {}", common::line(&exe, &args), cwd.display()), ..Default::default() };
         self.at_home(&mut u, &refs)?;
         let values = self.allow(&mut u)?;
         let mut c = Command::new(&exe);

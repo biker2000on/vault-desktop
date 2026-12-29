@@ -25,7 +25,7 @@ windows-future = "0.3"
 base64 = "0.22"
 toml_edit = "0.25"
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
-windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Security_Credentials", "Security_Credentials_UI", "Security_Cryptography", "Storage_Streams", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["ApplicationModel", "Foundation", "Foundation_Collections", "Management_Deployment", "Security_Credentials", "Security_Credentials_UI", "Security_Cryptography", "Storage_Streams", "Wdk_System_Threading", "Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 rfd = "0.18"
 windows-registry = "0.101"
 zxcvbn = "3"
@@ -36,6 +36,7 @@ aes = "0.8"
 aes-gcm = "0.10"
 cbc = { version = "0.1", features = ["alloc"] }
 hkdf = "0.12"
+snow = "0.10"
 
 # slow on purpose, and unusable without this
 [profile.dev.package.sha2]

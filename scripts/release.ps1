@@ -38,3 +38,5 @@ function Pack($name, $files) {
 $app = "$Out/build-app/release"
 Pack 'rbw' @("$Out/build-rbw/release/rbw.exe", "$Out/build-rbw/release/rbw-agent.exe", "$rbwDir/LICENSE", "$rbwDir/WINDOWS.md")
 Pack 'vault-desktop' @("$app/vault-desktop.exe", "$app/rbw", "$app/agent", "$app/passkeys", "$app/typer", "$root/README.md", "$root/LICENSE")
+# for virtual machines, which need nothing else
+Pack 'vault-agent' @("$app/agent/vault-agent.exe", "$app/agent/provider.lua", "$root/LICENSE")

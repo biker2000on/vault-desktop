@@ -30,7 +30,7 @@ struct Kept {
 const STALE: &str = "Windows Hello can't open this vault any more. Type your master password, then turn Windows Hello on again in Settings.";
 
 /// Protects or opens something for this Windows account.
-fn own(data: &[u8], seal: bool) -> Result<Zeroizing<Vec<u8>>> {
+pub fn own(data: &[u8], seal: bool) -> Result<Zeroizing<Vec<u8>>> {
     let i = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as _ };
     let mut o = CRYPT_INTEGER_BLOB::default();
     unsafe {

@@ -65,7 +65,7 @@ fn matches(l: &Login, page: &Url) -> bool {
 }
 
 pub fn handle(core: &Arc<Core>, f: &File, q: &Value) {
-    let c = Call { core, pipe: f, who: String::new() };
+    let c = Call { core, pipe: f, who: String::new(), vm: None };
     c.say(&answer(core, f, q).unwrap_or_else(|e| json!({ "error": e })));
 }
 fn answer(core: &Arc<Core>, f: &File, q: &Value) -> Result<Value> {
@@ -76,7 +76,7 @@ fn answer(core: &Arc<Core>, f: &File, q: &Value) -> Result<Value> {
     let (pid, exe) = up.iter().skip(1).find(|p| p.1 != "cmd").cloned().unwrap_or_default();
     let test = cfg!(debug_assertions) && std::env::var("VAULT_DESKTOP_STEERED").is_ok_and(|f| fs::exists(f).unwrap_or(false));
     let name = BROWSERS.iter().find(|b| b.0 == exe).map(|b| b.1).ok_or("Only a browser can ask for this.")?;
-    if !test && fnox::about(pid).is_none_or(|a| steered(&a.args, &a.vars)) {
+    if !test && common::about(pid).is_none_or(|a| steered(&a.args, &a.vars)) {
         return Err("Another program controls this browser, so nothing is filled here.".into());
     }
     if q["origin"] != if exe == "firefox" { FOX.into() } else { format!("chrome-extension://{}/", ID.trim()) } { return Err("Only the Vault Desktop extension can ask for this.".into()) }
@@ -152,7 +152,7 @@ fn answer(core: &Arc<Core>, f: &File, q: &Value) -> Result<Value> {
 }
 fn pair(core: &Arc<Core>, f: &File, name: &str) -> Result<Value> {
     let g = core.agents.clone();
-    let c = Call { core, pipe: f, who: name.into() };
+    let c = Call { core, pipe: f, who: name.into(), vm: None };
     let _one = g.one.lock().unwrap_or_else(|e| e.into_inner());
     let r = c.wait("allow", &Use { kind: "browser", target: name.into(), once: true, ..Default::default() }, vec![], true);
     let r = r.and_then(|_| if hello(*g.hwnd.lock().unwrap(), &format!("Let {name} fill logins from your vaults"))? { Ok(()) } else { Err("This was not confirmed with Windows Hello.".into()) });
@@ -242,7 +242,7 @@ fn a_steered_browser_is_noticed() {
     for a in ["--remote-debugging-port=9", "-remote-debugging-pipe", "/Remote-Debugging-Port=9", "/marionette", "-juggler-pipe", "--headless=new"] { assert!(steered(&l(&[a]), &[]), "{a}"); }
     assert!(steered(&[], &l(&["MOZ_MARIONETTE"])));
     assert!(!steered(&l(&["--profile-directory=Default", "https://a.example/headless", "--single-argument"]), &l(&["PATH"])));
-    assert!(fnox::about(std::process::id()).unwrap().vars.contains(&"PATH".to_string()));
+    assert!(common::about(std::process::id()).unwrap().vars.contains(&"PATH".to_string()));
 }
 #[cfg(test)]
 #[test]

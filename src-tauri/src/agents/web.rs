@@ -126,7 +126,7 @@ impl Call<'_> {
         #[cfg(debug_assertions)]
         if std::env::var_os("VAULT_DESKTOP_HEADLESS").is_some() { c.arg("--headless=new"); }
         let mut child = c.arg("about:blank").spawn().map_err(|e| format!("Could not open the browser: {e}"))?;
-        let job = Arc::new(run::Job::around(&child)?);
+        let job = Arc::new(common::Job::around(&child)?);
         let stop = job.clone();
         let id = self.agents().begin(self, &u, Box::new(move || stop.end()));
         let (core, me) = (self.core.clone(), id.clone());

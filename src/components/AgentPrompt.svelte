@@ -30,7 +30,8 @@
   </Modal>
 {:else if p.stage === 'allow'}
   <Modal {title} onclose={deny} width={520}>
-    {#if p.kind === 'request'}<p>The key will be sent to <b>{host}</b>. {who} gets the answer, not the key.</p><pre>{p.detail}</pre>
+    {#if p.vm && p.kind !== 'request' && p.kind !== 'connect'}<p>{p.once ? `This hands ${p.keys.length === 1 ? 'the key' : 'the keys'} straight to whoever ran it in ${p.vm}. Only allow it if you just typed this yourself.` : `This program in the virtual machine ${p.vm} will get ${p.keys.length === 1 ? 'the key' : 'the keys'}.`}</p><p class="err">This PC can't check what {p.vm} really runs. Only allow this if you expect it.</p><pre>{p.target}</pre>
+    {:else if p.kind === 'request'}<p>The key will be sent to <b>{host}</b>. {who} gets the answer, not the key.</p><pre>{p.detail}</pre>
     {:else if p.kind === 'connect'}<p>The key will be sent to the MCP server at <b>{host}</b> with every request {who} makes to it.</p><pre>{p.target}</pre>
     {:else if p.kind === 'login'}<p>The login opens in a separate browser window. {who} never gets the password, but can use the website as you once you're signed in.</p>
     {:else if p.kind === 'fnox' && p.once}<p class="err">This hands {p.keys.length === 1 ? 'the key' : 'the keys'} straight to whoever ran it. Only allow it if you just typed this yourself.</p><pre>{p.target}</pre>
@@ -41,7 +42,7 @@
     {#if !p.once}<fieldset><legend>Allow this</legend>
       <label><input type="radio" value="once" bind:group={how} />Just this once</label>
       <label><input type="radio" value="session" bind:group={how} />Until the vault locks</label>
-      <label><input type="radio" value="always" bind:group={how} />Always{p.kind === 'request' ? `, for anything on ${host}` : ''}</label>
+      {#if !p.vm || p.kind === 'request' || p.kind === 'connect'}<label><input type="radio" value="always" bind:group={how} />Always{p.kind === 'request' ? `, for anything on ${host}` : ''}</label>{/if}
     </fieldset>{/if}
     {#snippet footer()}<button class="btn" onclick={deny}>Deny</button><button class="btn primary" disabled={sent} onclick={allow}>{sent ? 'Confirm in Windows Hello…' : 'Allow'}</button>{/snippet}
   </Modal>

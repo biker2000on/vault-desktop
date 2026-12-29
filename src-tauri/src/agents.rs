@@ -6,6 +6,7 @@
 //!
 //! Only folders the person has shared with agents exist for them, and every new use is approved in the window.
 use crate::{engine::{Result, Secret}, pairs::Side, passkeys::{gone, is_helper}, totp, vault::Vault, Core};
+use common::Blank;
 use p256::elliptic_curve::rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,19 +23,22 @@ use std::{
 use windows::{
     core::HSTRING,
     Win32::{
-        Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, HANDLE, HWND},
+        Foundation::{ERROR_PIPE_CONNECTED, HANDLE, HWND},
         Storage::FileSystem::{FlushFileBuffers, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
-        System::{Diagnostics::ToolHelp::*, Pipes::*},
+        System::Pipes::*,
     },
 };
 
 pub mod browser;
+pub mod common;
 mod fnox;
 mod home;
 mod keys;
+pub mod link;
 pub mod net;
 mod run;
 mod shared;
+pub mod vm;
 mod web;
 
 const PATIENCE: Duration = Duration::from_secs(300);
@@ -71,6 +75,9 @@ struct Rule {
     at: u64,
     salt: String,
     mac: String,
+    /// The virtual machine it is for. Empty for this PC.
+    #[serde(default)]
+    vm: String,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
@@ -88,6 +95,8 @@ struct Saved {
     browser: bool,
     #[serde(default)]
     browsers: Vec<browser::Paired>,
+    #[serde(default)]
+    vms: Vec<vm::Vm>,
 }
 /// Allowed until one of its vaults locks.
 struct Brief {
@@ -95,6 +104,7 @@ struct Brief {
     target: String,
     keys: Vec<Key>,
     turns: Vec<u64>,
+    vm: String,
 }
 /// What the window shows while an agent waits.
 #[derive(Clone, Serialize)]
@@ -103,6 +113,8 @@ pub struct Prompt {
     /// `unlock` or `allow`
     stage: &'static str,
     who: String,
+    /// The virtual machine it comes from.
+    vm: String,
     kind: &'static str,
     target: String,
     detail: String,
@@ -134,6 +146,7 @@ struct Live {
     target: String,
     keys: Vec<Key>,
     at: u64,
+    vm: String,
     stop: Box<dyn Fn() + Send>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -177,6 +190,7 @@ pub struct Agents {
     /// Why a vault's list could not be saved in it.
     unsaved: Mutex<HashMap<String, String>>,
     skip: Mutex<std::collections::HashSet<String>>,
+    vms: vm::Host,
 }
 
 /// Today, as exports are named.
@@ -216,41 +230,6 @@ fn seal(salt: &str, kind: &str, target: &str, keys: &[Key], values: &[Secret]) -
     m.finalize().into_bytes().iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Blanks out a secret in anything on its way to an agent, also in the forms it takes in transit.
-#[derive(Clone, Default)]
-struct Blank(Vec<zeroize::Zeroizing<Vec<u8>>>);
-impl Blank {
-    fn new<'a>(values: impl IntoIterator<Item = &'a str>) -> Self {
-        use base64::{engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}, Engine as _};
-        let mut all: Vec<String> = vec![];
-        for v in values {
-            all.extend([v.to_string(), STANDARD.encode(v), URL_SAFE_NO_PAD.encode(v), net::escape(v)]);
-            let j = json!(v).to_string();
-            all.push(j[1..j.len() - 1].to_string());
-            // a key file can come back one line at a time
-            if v.contains('\n') { all.extend(v.lines().map(|l| l.trim().to_string()).filter(|l| l.len() >= 12)) }
-        }
-        all.retain(|x| x.len() >= 4);
-        all.sort_by_key(|x| std::cmp::Reverse(x.len()));
-        all.dedup();
-        Blank(all.into_iter().map(|x| zeroize::Zeroizing::new(x.into_bytes())).collect())
-    }
-    fn bytes(&self, b: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(b.len());
-        let mut i = 0;
-        while i < b.len() {
-            match self.0.iter().find(|n| b[i..].starts_with(n)) {
-                Some(n) => { out.extend(b"[hidden]"); i += n.len() }
-                None => { out.push(b[i]); i += 1 }
-            }
-        }
-        out
-    }
-    fn text(&self, s: &str) -> String {
-        String::from_utf8_lossy(&self.bytes(s.as_bytes())).into_owned()
-    }
-}
-
 /// Windows Hello, so that something moving the mouse can't approve itself.
 pub fn hello(hwnd: usize, text: &str) -> Result<bool> {
     use windows::{Security::Credentials::UI::*, Win32::System::WinRT::IUserConsentVerifierInterop};
@@ -285,14 +264,27 @@ struct Call<'a> {
     core: &'a Arc<Core>,
     pipe: &'a File,
     who: String,
+    /// The virtual machine it comes from.
+    vm: Option<&'a vm::Vm>,
 }
 impl Call<'_> {
     fn agents(&self) -> &Arc<Agents> {
         &self.core.agents
     }
+    fn vm_id(&self) -> String {
+        self.vm.map(|v| v.id.clone()).unwrap_or_default()
+    }
+    /// What this caller may use. A machine only gets what was picked for it, as long as agents may use that at all.
+    fn places(&self) -> Vec<Side> {
+        let s = self.agents().saved.lock().unwrap();
+        match self.vm {
+            None => s.places.clone(),
+            Some(v) => s.vms.iter().find(|x| x.id == v.id).map(|x| x.places.iter().filter(|p| s.places.contains(p)).cloned().collect()).unwrap_or_default(),
+        }
+    }
     fn wait(&self, stage: &'static str, u: &Use, accounts: Vec<String>, raise: bool) -> Result<String> {
         let g = self.agents();
-        let p = Prompt { id: random(), stage, who: self.who.clone(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, once: u.once, accounts, keys: u.keys.clone(), entries: u.entries.clone() };
+        let p = Prompt { id: random(), stage, who: self.who.clone(), vm: self.vm.map(|v| v.name.clone()).unwrap_or_default(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, once: u.once, accounts, keys: u.keys.clone(), entries: u.entries.clone() };
         *g.now.lock().unwrap() = Now { prompt: Some(p.clone()), answer: None, cancelled: false };
         g.tell_window(Some(&p), raise);
         let end = Instant::now() + PATIENCE;
@@ -311,7 +303,7 @@ impl Call<'_> {
     }
     /// Values to use now, and what a rule is tied to. They differ for one-time codes.
     fn read(&self, keys: &mut [Key]) -> Result<(Vec<Secret>, Vec<Secret>)> {
-        let places = self.agents().saved.lock().unwrap().places.clone();
+        let places = self.places();
         let (mut use_, mut tie) = (vec![], vec![]);
         for k in keys {
             let v = self.core.peek(&k.acc, |v| {
@@ -346,7 +338,7 @@ impl Call<'_> {
         closed.dedup();
         if !closed.is_empty() {
             // nothing outside a shared folder may bring up the unlock screen
-            if !g.saved.lock().unwrap().places.iter().any(|p| closed.contains(&p.acc)) {
+            if !self.places().iter().any(|p| closed.contains(&p.acc)) {
                 return Err("No item with that reference is shared with agents.".into());
             }
             *asked = true;
@@ -355,14 +347,17 @@ impl Call<'_> {
         let (values, tie) = self.read(&mut u.keys)?;
         let turns = |k: &[Key]| -> Vec<u64> { k.iter().map(|k| self.core.turn(&k.acc)).collect() };
         let mine = turns(&u.keys);
-        if !u.once && g.brief.lock().unwrap().iter().any(|b| b.kind == u.kind && b.target == u.target && b.keys == u.keys && b.turns == mine) {
+        let vm = self.vm_id();
+        // an approval for a machine never counts for this PC or another machine
+        let scope = if vm.is_empty() { u.kind.to_string() } else { format!("{}@{vm}", u.kind) };
+        if !u.once && g.brief.lock().unwrap().iter().any(|b| b.vm == vm && b.kind == u.kind && b.target == u.target && b.keys == u.keys && b.turns == mine) {
             g.note(self, u, "rule");
             return Ok(values);
         }
-        let rules: Vec<Rule> = g.saved.lock().unwrap().rules.iter().filter(|r| r.kind == u.kind && r.target == u.target && r.keys == u.keys).cloned().collect();
-        if !u.once && rules.iter().any(|r| seal(&r.salt, u.kind, &u.target, &u.keys, &tie) == r.mac) {
+        let rules: Vec<Rule> = g.saved.lock().unwrap().rules.iter().filter(|r| r.vm == vm && r.kind == u.kind && r.target == u.target && r.keys == u.keys).cloned().collect();
+        if !u.once && rules.iter().any(|r| seal(&r.salt, &scope, &u.target, &u.keys, &tie) == r.mac) {
             // worked out once per unlock, because it is slow on purpose
-            g.brief.lock().unwrap().push(Brief { kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), turns: mine });
+            g.brief.lock().unwrap().push(Brief { kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), turns: mine, vm: vm.clone() });
             g.note(self, u, "rule");
             return Ok(values);
         }
@@ -374,27 +369,28 @@ impl Call<'_> {
         }
         // the vault may have locked while the question was open
         if turns(&u.keys) != mine { return Err(crate::LOCKED.into()) }
+        // a machine tells us itself what it runs, so a program there is never allowed for good
+        let how = if how == "always" && self.vm.is_some() && ["run", "fnox"].contains(&u.kind) { "session".to_string() } else { how };
         match how.as_str() {
             _ if u.once => {}
             "always" => {
                 let salt = random();
-                let mac = seal(&salt, u.kind, &u.target, &u.keys, &tie);
+                let mac = seal(&salt, &scope, &u.target, &u.keys, &tie);
                 let mut s = g.saved.lock().unwrap();
-                s.rules.retain(|r| !(r.kind == u.kind && r.target == u.target && r.keys == u.keys));
-                s.rules.push(Rule { id: random(), kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), at: now(), salt, mac });
+                s.rules.retain(|r| !(r.vm == vm && r.kind == u.kind && r.target == u.target && r.keys == u.keys));
+                s.rules.push(Rule { id: random(), kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), at: now(), salt, mac, vm: vm.clone() });
                 g.save(&s)?;
                 drop(s);
-                g.brief.lock().unwrap().push(Brief { kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), turns: mine });
+                g.brief.lock().unwrap().push(Brief { kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), turns: mine, vm: vm.clone() });
             }
-            "session" => g.brief.lock().unwrap().push(Brief { kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), turns: mine }),
+            "session" => g.brief.lock().unwrap().push(Brief { kind: u.kind.into(), target: u.target.clone(), keys: u.keys.clone(), turns: mine, vm: vm.clone() }),
             _ => {}
         }
         g.note(self, u, "allowed");
         Ok(values)
     }
     fn find(&self, q: &str) -> Value {
-        let g = self.agents();
-        let places = g.saved.lock().unwrap().places.clone();
+        let places = self.places();
         let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
         let (mut items, mut locked) = (vec![], vec![]);
         let accounts = self.core.accounts.lock().unwrap().clone();
@@ -414,6 +410,7 @@ impl Call<'_> {
         }
         let mut out = json!({ "items": items });
         if !locked.is_empty() { out["locked_vaults"] = json!(locked); out["note"] = json!("Items in locked vaults are not listed. Ask the person to unlock them in Vault Desktop.") }
+        else if places.is_empty() && self.vm.is_some() { out["note"] = json!("Nothing is shared with this virtual machine yet. The person can pick folders for it in Vault Desktop on the host PC, under Settings, Virtual machines.") }
         else if places.is_empty() { out["note"] = json!("Nothing is shared with agents yet. The person can right-click a folder or an item in Vault Desktop and choose \"Let agents use this\".") }
         out
     }
@@ -431,7 +428,7 @@ impl Agents {
         let read = |f: &str| fs::read(dir.join(f)).unwrap_or_default();
         Self {
             dir: dir.into(), helper, beside, moved: Default::default(), saved: Mutex::new(serde_json::from_slice(&read("agents.json")).unwrap_or_default()), log: Mutex::new(serde_json::from_slice(&read("agents-log.json")).unwrap_or_default()),
-            brief: Mutex::default(), now: Mutex::default(), changed: Condvar::new(), one: Mutex::default(), live: Mutex::default(), tickets: Mutex::default(), given: Mutex::default(), show: Mutex::default(), up: Mutex::default(), hwnd: Mutex::default(), listening: Mutex::default(), opened: Mutex::default(), unsaved: Mutex::default(), skip: Mutex::default(),
+            brief: Mutex::default(), now: Mutex::default(), changed: Condvar::new(), one: Mutex::default(), live: Mutex::default(), tickets: Mutex::default(), given: Mutex::default(), show: Mutex::default(), up: Mutex::default(), hwnd: Mutex::default(), listening: Mutex::default(), opened: Mutex::default(), unsaved: Mutex::default(), skip: Mutex::default(), vms: Default::default(),
         }
     }
     pub fn start(&self, core: &Arc<Core>, hwnd: usize, show: Show) {
@@ -442,6 +439,7 @@ impl Agents {
         // the app may have been updated or moved
         if browser { let _ = self.install(); }
         if on || browser { listen(core.clone()) }
+        let _ = self.vm_look(core);
     }
     fn write(&self, name: &str, v: Vec<u8>) -> Result<()> {
         let part = self.dir.join(format!("{name}.part"));
@@ -463,11 +461,12 @@ impl Agents {
     }
     pub fn state(&self) -> Value {
         let s = self.saved.lock().unwrap();
-        let rules: Vec<Value> = s.rules.iter().map(|r| json!({ "id": r.id, "kind": r.kind, "target": r.target, "keys": r.keys, "at": r.at })).collect();
+        let rules: Vec<Value> = s.rules.iter().map(|r| json!({ "id": r.id, "kind": r.kind, "target": r.target, "keys": r.keys, "at": r.at, "vm": s.vms.iter().find(|v| v.id == r.vm).map(|v| &v.name) })).collect();
         let mut live: Vec<Value> = self.live.lock().unwrap().iter().map(|(id, l)| json!({ "id": id, "kind": l.kind, "who": l.who, "target": l.target, "keys": l.keys, "at": l.at })).collect();
         live.sort_by_key(|l| l["at"].as_u64());
         let log: Vec<Event> = self.log.lock().unwrap().iter().rev().take(60).cloned().collect();
-        json!({ "on": s.on, "places": s.places, "rules": rules, "live": live, "log": log, "program": self.helper, "moved": self.moved.load(std::sync::atomic::Ordering::Relaxed), "unsaved": *self.unsaved.lock().unwrap() })
+        let (vms, pairing) = self.vm_state(&s);
+        json!({ "vms": vms, "pairing": pairing, "on": s.on, "places": s.places, "rules": rules, "live": live, "log": log, "program": self.helper, "moved": self.moved.load(std::sync::atomic::Ordering::Relaxed), "unsaved": *self.unsaved.lock().unwrap() })
     }
     pub fn set(&self, core: &Arc<Core>, on: bool) -> Result<()> {
         if on && !self.helper.is_file() { return Err("The agent folder is missing beside the app.".into()) }
@@ -480,11 +479,14 @@ impl Agents {
             self.brief.lock().unwrap().clear();
             for l in self.live.lock().unwrap().values() { (l.stop)() }
         }
+        // a missing VMware must not get in the way of agents on this PC
+        let _ = self.vm_look(core);
         Ok(())
     }
     pub fn share(&self, side: Side, on: bool) -> Result<()> {
         let mut s = self.saved.lock().unwrap();
         s.places.retain(|p| *p != side);
+        if !on { for v in &mut s.vms { v.places.retain(|p| *p != side) } }
         let acc = side.acc.clone();
         if on { s.places.push(side) }
         self.save(&s)?;
@@ -495,7 +497,7 @@ impl Agents {
         let mut s = self.saved.lock().unwrap();
         if let Some(n) = s.rules.iter().position(|r| r.id == id) {
             let r = s.rules.remove(n);
-            self.brief.lock().unwrap().retain(|b| !(b.kind == r.kind && b.target == r.target && b.keys == r.keys));
+            self.brief.lock().unwrap().retain(|b| !(b.vm == r.vm && b.kind == r.kind && b.target == r.target && b.keys == r.keys));
         }
         self.save(&s)
     }
@@ -511,6 +513,7 @@ impl Agents {
         for l in self.live.lock().unwrap().values().filter(|l| l.keys.iter().any(|k| k.acc == acc)) { (l.stop)() }
         let mut s = self.saved.lock().unwrap();
         s.places.retain(|p| p.acc != acc);
+        for v in &mut s.vms { v.places.retain(|p| p.acc != acc) }
         s.base.remove(acc);
         s.rules.retain(|r| r.keys.iter().all(|k| k.acc != acc));
         let mut l = self.log.lock().unwrap();
@@ -531,7 +534,7 @@ impl Agents {
     }
     fn begin(&self, c: &Call, u: &Use, stop: Box<dyn Fn() + Send>) -> String {
         let id = random();
-        self.live.lock().unwrap().insert(id.clone(), Live { kind: u.kind, who: c.who.clone(), target: u.target.clone(), keys: u.keys.clone(), at: now(), stop });
+        self.live.lock().unwrap().insert(id.clone(), Live { kind: u.kind, who: c.who.clone(), target: u.target.clone(), keys: u.keys.clone(), at: now(), vm: c.vm_id(), stop });
         id
     }
     fn end(&self, id: &str) {
@@ -546,32 +549,8 @@ fn pipe_name() -> String {
 /// The program at the other end and those that started it, nearest first: process and name, in small letters.
 fn ancestors(f: &File) -> Vec<(u32, String)> {
     let mut pid = 0;
-    let mut all: HashMap<u32, (u32, String)> = HashMap::new();
-    unsafe {
-        let _ = GetNamedPipeClientProcessId(HANDLE(f.as_raw_handle()), &mut pid);
-        if let Ok(h) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
-            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut ok = Process32FirstW(h, &mut e).is_ok();
-            while ok {
-                let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
-                all.insert(e.th32ProcessID, (e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..n])));
-                ok = Process32NextW(h, &mut e).is_ok();
-            }
-            let _ = CloseHandle(h);
-        }
-    }
-    let mut out: Vec<(u32, String)> = vec![];
-    while let Some((up, exe)) = all.get(&pid).filter(|_| out.len() < 40 && out.iter().all(|x| x.0 != pid)) {
-        out.push((pid, exe.rsplit_once('.').map_or(exe.as_str(), |x| x.0).to_lowercase()));
-        pid = *up;
-    }
-    out
-}
-/// The program that started `vault-agent`, for the person to recognise. Shells in between say nothing useful.
-fn caller(f: &File) -> String {
-    let dull = ["vault-agent", "cmd", "powershell", "pwsh", "bash", "sh", "conhost"];
-    let up = ancestors(f);
-    up.iter().find(|p| !dull.contains(&p.1.as_str())).or(up.iter().find(|p| p.1 != "vault-agent")).map_or("A program".into(), |p| p.1.clone())
+    unsafe { let _ = GetNamedPipeClientProcessId(HANDLE(f.as_raw_handle()), &mut pid); }
+    common::ancestors(pid)
 }
 fn listen(core: Arc<Core>) {
     if std::mem::replace(&mut *core.agents.listening.lock().unwrap(), true) { return }
@@ -607,7 +586,7 @@ fn handle(core: &Arc<Core>, f: &File) {
     let text = |k: &str| q[k].as_str().unwrap_or_default();
     if q["ask"] == "browser" { return browser::handle(core, f, &q) }
     if q["ask"] == "feed" { return feed(core, text("ticket"), lines) }
-    let c = Call { core, pipe: f, who: caller(f) };
+    let c = Call { core, pipe: f, who: common::caller(&ancestors(f)), vm: None };
     if !core.agents.saved.lock().unwrap().on {
         return c.say(&json!({ "error": "Agent access is turned off. The person can turn it on in Vault Desktop, under Settings." }));
     }

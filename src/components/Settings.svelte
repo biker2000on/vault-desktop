@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack, type Component } from 'svelte'
-  import { ArrowDownUp, ArrowLeftRight, Bot, Copy, Fingerprint, FlaskConical, Globe, Keyboard, Palette, Power, Search, SearchX, ShieldCheck, TextCursorInput, Users, X } from '@lucide/svelte'
+  import { ArrowDownUp, ArrowLeftRight, Bot, Copy, Fingerprint, FlaskConical, Globe, Keyboard, MonitorCog, Palette, Power, Search, SearchX, ShieldCheck, TextCursorInput, Users, X } from '@lucide/svelte'
   import { store } from '../lib/store.svelte'
   import { find, type Entry } from '../lib/settings'
   import type { Engine } from '../lib/types'
@@ -14,6 +14,7 @@
   import DupesDialog from './DupesDialog.svelte'
   import PortablePane from './PortablePane.svelte'
   import AgentsPane from './AgentsPane.svelte'
+  import VmsPane from './VmsPane.svelte'
   import BrowserPane from './BrowserPane.svelte'
   import Shortcuts from './Shortcuts.svelte'
   let { at }: { at?: string } = $props()
@@ -36,6 +37,7 @@
     ] },
     { name: 'Connections', list: [
       { id: 'agents', name: 'Agent access', icon: Bot, has: store.agents?.on ? ['Shared with agents', 'Connect Claude Code', 'Connect fnox'] : [], words: 'claude mcp fnox api key env ai', note: store.agents?.on ? 'On' : '', show: real },
+      { id: 'vms', name: 'Virtual machines', icon: MonitorCog, has: store.agents?.on ? ['Add a virtual machine'] : [], words: 'vmware vm guest pair claude fnox', note: store.agents?.on && store.agents.vms.length ? `${store.agents.vms.length}` : '', show: real },
       { id: 'browser', name: 'Browser filling', icon: Globe, has: [], words: 'extension chrome edge brave firefox autofill save', show: real },
       { id: 'passkeys', name: 'Windows passkeys', icon: Fingerprint, has: ['Answer Windows passkey prompts'], words: 'webauthn fido hello', show: real },
     ] },
@@ -123,6 +125,7 @@
       {:else if here === 'dupes'}<DupesDialog />
       {:else if here === 'portable'}<PortablePane />
       {:else if here === 'agents'}<AgentsPane />
+      {:else if here === 'vms'}<VmsPane />
       {:else if here === 'browser'}<BrowserPane />
       {:else if here === 'passkeys'}<Pane title="Windows passkeys"><PasskeySetting /></Pane>
       {:else if here === 'keys'}<Pane title="Keyboard shortcuts"><Shortcuts /></Pane>

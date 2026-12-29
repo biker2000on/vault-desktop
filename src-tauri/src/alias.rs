@@ -1,5 +1,5 @@
 //! Makes email aliases with the services people have an account at. The key for the service is an item in a vault.
-use crate::{agents::net, engine::{Result, Secret}, slow, App};
+use crate::{agents::{common, net}, engine::{Result, Secret}, slow, App};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -60,14 +60,14 @@ fn make(w: &Wish, key: &str) -> Result<String> {
             (call(&format!("{}/api/v1/aliases", base(&w.server, "https://app.addy.io")?), "Authorization", bearer(), Some(json!({ "domain": domain, "description": note })))?, "/data/email")
         }
         "simplelogin" => {
-            let q = if w.site.is_empty() { String::new() } else { format!("?hostname={}", net::escape(&w.site)) };
+            let q = if w.site.is_empty() { String::new() } else { format!("?hostname={}", common::escape(&w.site)) };
             (call(&format!("{}/api/alias/random/new{q}", base(&w.server, "https://app.simplelogin.io")?), "Authentication", key.into(), Some(json!({ "note": note })))?, "/alias")
         }
         "duck" => (call("https://quack.duckduckgo.com/api/email/addresses", "Authorization", bearer(), None)?, "/address"),
         "relay" => (call("https://relay.firefox.com/api/v1/relayaddresses/", "Authorization", format!("Token {key}"), Some(json!({ "enabled": true, "generated_for": w.site, "description": note.chars().take(64).collect::<String>() })))?, "/full_address"),
         "forwardemail" => {
             if domain.is_empty() { return Err("Enter your domain at Forward Email.".into()) }
-            let v = call(&format!("https://api.forwardemail.net/v1/domains/{}/aliases", net::escape(domain)), "Authorization", format!("Basic {}", STANDARD.encode(format!("{key}:"))), Some(json!({ "labels": w.site, "description": note })))?;
+            let v = call(&format!("https://api.forwardemail.net/v1/domains/{}/aliases", common::escape(domain)), "Authorization", format!("Basic {}", STANDARD.encode(format!("{key}:"))), Some(json!({ "labels": w.site, "description": note })))?;
             let name = v["name"].as_str().ok_or("The alias service gave an answer the app could not read.")?;
             return Ok(format!("{name}@{}", v["domain"]["name"].as_str().unwrap_or(domain)));
         }

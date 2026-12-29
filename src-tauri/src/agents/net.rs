@@ -9,9 +9,6 @@ const MOST: u64 = 8 << 20;
 /// Longer answers would only fill up the agent's memory.
 const SHOWN: usize = 200_000;
 
-pub fn escape(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
-}
 pub fn local(u: &Url) -> bool {
     matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }

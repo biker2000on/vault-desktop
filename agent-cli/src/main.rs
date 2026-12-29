@@ -11,6 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../src-tauri/src/agents/common.rs"]
+#[allow(dead_code)] // the app uses the rest
+mod common;
+mod guest;
+#[path = "../../src-tauri/src/agents/link.rs"]
+#[allow(dead_code)]
+mod link;
+
 const HELP: &str = "Uses keys and logins from Vault Desktop without showing them.
 
   vault-agent find [words]
@@ -33,20 +41,34 @@ const HELP: &str = "Uses keys and logins from Vault Desktop without showing them
       Tells fnox about Vault Desktop, once on each computer.
   vault-agent mcp
       The MCP server that gives agents these tools.
+  vault-agent pair CODE
+      In a VMware virtual machine: uses the vault on the host PC, with a code from Vault Desktop there.
+  vault-agent unpair
+      Stops that.
 
 A reference looks like 123:abc/password. The part after the slash can also be username, totp, notes or the name of a
 custom field. Without it, a login gives its password and a note gives its text.";
 
 type Res<T> = Result<T, String>;
 
-fn open() -> Res<File> {
+/// Where Vault Desktop is reached: a pipe on the same PC, or the line from a virtual machine to its host.
+enum Wire { Pipe(File), Link(link::Line) }
+impl Read for &Wire {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> { match self { Wire::Pipe(f) => (&*f).read(b), Wire::Link(l) => (&*l).read(b) } }
+}
+impl Write for &Wire {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> { match self { Wire::Pipe(f) => (&*f).write(b), Wire::Link(l) => (&*l).write(b) } }
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+fn open() -> Res<Wire> {
+    if guest::linked() { return guest::dial().map(Wire::Link) }
     let v = |k| std::env::var(k).unwrap_or_default();
     let name = format!(r"\\.\pipe\vault-desktop-agents{}-{}-{}", if cfg!(debug_assertions) { format!("-dev{}", v("VAULT_DESKTOP_PIPE")) } else { String::new() }, v("USERDOMAIN"), v("USERNAME"));
     let end = Instant::now() + Duration::from_secs(12);
     let mut started = cfg!(debug_assertions);
     loop {
         match OpenOptions::new().read(true).write(true).open(&name) {
-            Ok(f) => return Ok(f),
+            Ok(f) => return Ok(Wire::Pipe(f)),
             Err(e) => {
                 // 231: every line is busy for a moment
                 if e.raw_os_error() != Some(231) && !started {
@@ -64,7 +86,7 @@ fn open() -> Res<File> {
         }
     }
 }
-fn send(mut f: &File, v: &Value) -> Res<()> {
+fn send(mut f: &Wire, v: &Value) -> Res<()> {
     f.write_all(format!("{v}\n").as_bytes()).map_err(|_| "Vault Desktop closed the connection.".into())
 }
 fn answer(r: &mut impl BufRead) -> Res<Value> {
@@ -73,15 +95,21 @@ fn answer(r: &mut impl BufRead) -> Res<Value> {
     let v: Value = serde_json::from_str(&l).map_err(|_| "Vault Desktop closed the connection.")?;
     v["error"].as_str().map_or(Ok(v.clone()), |e| Err(e.into()))
 }
+/// The host can't see who asks in a virtual machine, so there we say it.
+fn signed(v: &Value) -> Value {
+    let mut v = v.clone();
+    if guest::linked() && v["who"].is_null() { v["who"] = json!(guest::who()) }
+    v
+}
 fn ask(v: &Value) -> Res<Value> {
     let f = open()?;
-    send(&f, v)?;
+    send(&f, &signed(v))?;
     answer(&mut BufReader::new(&f))
 }
 /// Joins our own input and output to something Vault Desktop runs for us.
 fn join(v: &Value) -> Res<i32> {
     let f = open()?;
-    send(&f, v)?;
+    send(&f, &signed(v))?;
     let mut down = BufReader::new(&f);
     let ticket = answer(&mut down)?["ticket"].clone();
     let up = open()?;
@@ -111,7 +139,7 @@ fn join(v: &Value) -> Res<i32> {
 fn tools() -> Value {
     let item = json!({ "type": "string", "description": "Reference from find_secrets, optionally with a field: 123:abc or 123:abc/field name. Without a field, a login gives its password and a note its text." });
     let file = json!({ "type": "string", "description": "Full path of the file." });
-    json!([
+    let mut all = json!([
         { "name": "find_secrets", "description": "Lists the logins, API keys and notes the person has shared with agents: names, usernames, websites and which fields they have. Never returns a secret value.",
           "inputSchema": { "type": "object", "properties": { "query": { "type": "string", "description": "Words to look for in the name, username, website or folder. Leave out to list everything." } } }, "annotations": { "readOnlyHint": true } },
         { "name": "http_request", "description": "Makes a web request with a key from the vault attached. You get the answer, not the key. The person approves each new website, so this can take a while. Redirects are not followed.",
@@ -126,11 +154,14 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "required": ["file"], "properties": { "file": file, "names": { "type": "array", "items": { "type": "string" }, "description": "Names exactly as list_key_names gives them. Leave out for all that look secret." }, "folder": { "type": "string", "description": "Path of a shared folder to suggest, like Agents/MCP." } } } },
         { "name": "switch_mcp_settings", "description": "Changes MCP servers in a settings file so they take their keys from the vault instead of from the file. For a .env file, writes a fnox.toml beside it with references to the keys, and leaves the .env file alone. Import the keys first. Only do this when the person has asked for it. Keeps a copy of the file. Never delete that copy or the keys in other files without asking.",
           "inputSchema": { "type": "object", "required": ["file", "keys"], "properties": { "file": file, "keys": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each key's name as list_key_names gives it, with its reference from import_keys." } } } },
-    ])
+    ]);
+    // the rest works on files and browsers of the host PC
+    if guest::linked() { all.as_array_mut().unwrap().retain(|t| t["name"] == "find_secrets" || t["name"] == "http_request") }
+    all
 }
 fn guide() -> String {
     let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or("vault-agent".into());
-    format!("Uses the person's keys and logins without revealing them. Start with find_secrets. Never ask the person to paste a password or key into the chat, and never try to read one another way.\n\nTo run a command that needs a key: \"{me}\" run --env NAME=REFERENCE -- command arguments\nTo set up an MCP server that needs a key, use one of these as its command:\n\"{me}\" run --env API_KEY=REFERENCE -- npx some-mcp-server\n\"{me}\" connect https://example.com/mcp --item REFERENCE\n\nTo run a command in a project with a fnox.toml: \"{me}\" fnox -- command arguments\nDon't run fnox yourself, because it could show you the keys.\n\nTo move keys out of .env files or MCP settings, use list_key_names, then import_keys. Don't open those files yourself.\n\nThe person approves each new use in Vault Desktop.")
+    format!("Uses the person's keys and logins without revealing them. Start with find_secrets. Never ask the person to paste a password or key into the chat, and never try to read one another way.\n\nTo run a command that needs a key: \"{me}\" run --env NAME=REFERENCE -- command arguments\nTo set up an MCP server that needs a key, use one of these as its command:\n\"{me}\" run --env API_KEY=REFERENCE -- npx some-mcp-server\n\"{me}\" connect https://example.com/mcp --item REFERENCE\n\nTo run a command in a project with a fnox.toml: \"{me}\" fnox -- command arguments\nDon't run fnox yourself, because it could show you the keys.\n\n{}\n\nThe person approves each new use in Vault Desktop.", if guest::linked() { "This is a virtual machine. The vault is on the host PC, and the person approves there. Web requests with http_request are sent from the host PC, so they can't reach what only this virtual machine can. Moving keys out of files and signing in to websites is only possible on the host PC." } else { "To move keys out of .env files or MCP settings, use list_key_names, then import_keys. Don't open those files yourself." })
 }
 fn mcp() -> Res<i32> {
     let out = Arc::new(Mutex::new(io::stdout()));
@@ -239,6 +270,8 @@ fn go() -> Res<i32> {
     let print = |v: Value| { println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()); Ok(0) };
     match what.as_str() {
         "mcp" => mcp(),
+        "pair" => guest::pair(&free.concat()),
+        "unpair" => guest::unpair(),
         "find" => { q["query"] = json!(free.join(" ")); print(ask(&q)?) }
         "names" | "import" | "switch" => {
             let f = free.first().ok_or("Say which file.")?;
@@ -249,6 +282,9 @@ fn go() -> Res<i32> {
             print(ask(&q)?)
         }
         "fnox-setup" => setup(),
+        "fnox-read" if guest::linked() => { println!("{}", guest::fnox_read(free)?); Ok(0) }
+        "run" if guest::linked() => guest::run(&rest, env, set),
+        "fnox" if guest::linked() => guest::fnox(&rest, q["profile"].as_str()),
         "fnox-read" => { q["names"] = json!(free); println!("{}", ask(&q)?); Ok(0) }
         "run" | "fnox" => {
             q["command"] = json!(rest);

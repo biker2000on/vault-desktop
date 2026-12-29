@@ -234,7 +234,7 @@ Settings, "Answer Windows passkey prompts" makes the app a passkey provider in W
 - The package is unsigned, so Windows must be in developer mode. Registering needs no admin rights. It points at the folder the app is in: after moving the app, turn the option off and on.
 - The helper checks Windows' signature on each request and on the Windows Hello answer. It never gets a private key. The app fetches a key from rbw for one signature and wipes it.
 - Helper and app talk over a named pipe. The app only answers the helper it was shipped with.
-- While the option is on, Windows keeps the websites and usernames of the passkeys. `passkeys.json` holds only which account has which passkey id, so a prompt can ask for the right locked vault.
+- While the option is on, Windows keeps the websites, usernames, entry names and vault names of the passkeys, so that two with one username can be told apart. `passkeys.json` holds only which account has which passkey id, so a prompt can ask for the right locked vault.
 - Not supported: vaults opened with `bw`, items that ask for the master password again or hide their password, keys other than ES256, and the PRF extension.
 - Test builds use another package name and accept unsigned requests from the test client. Release builds have that code compiled out.
 

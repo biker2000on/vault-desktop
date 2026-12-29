@@ -171,7 +171,7 @@ impl Core {
         let item = s.open.take().and_then(|o| o.item).filter(|i| vault.item(&i.id).is_ok_and(|n| n.rev == i.rev && n.deleted.is_none()));
         s.open = Some(Open { session, vault, item });
         drop(slots);
-        self.passkeys.learned(id, keys);
+        self.passkeys.learned(id, self.vault_label(id), keys);
         self.agents.look(id);
         Ok(())
     }
@@ -295,6 +295,12 @@ impl Core {
         Ok(out)
     }
     /// The passkeys in every open vault that can use them.
+    /// The vault's name, when there is more than one to tell apart.
+    fn vault_label(&self, id: &str) -> String {
+        let l = self.accounts.lock().unwrap();
+        if l.len() < 2 { return String::new() }
+        l.iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default()
+    }
     fn passkeys_open(&self) -> Vec<(String, Vec<vault::Passkey>)> {
         self.slots.lock().unwrap().iter().filter_map(|(id, s)| Some((id.clone(), s.open.as_ref()?.vault.passkeys()))).collect()
     }

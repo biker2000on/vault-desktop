@@ -34,7 +34,7 @@
 {:else if p.stage === 'pick'}
   <Modal title="Sign in to {p.rp}" onclose={cancel} width={440}>
     <p>Choose the passkey to use.</p>
-    <ul>{#each p.options as o}{@const a = store.acc(o.acc)}{@const i = store.itemById.get(`${o.acc}:${o.item}`)}<li><button class="row" disabled={sent} onclick={() => use({ acc: o.acc, item: o.item })}><KeyRound size={18} /><span class="tx"><b class="cut">{o.user || i?.name || 'No username'}</b><span class="mut cut">{[i?.name, a?.name].filter(Boolean).join(', ')}</span></span></button></li>{/each}</ul>
+    <ul>{#each p.options as o}{@const a = store.acc(o.acc)}{@const i = store.itemById.get(`${o.acc}:${o.item}`)}<li><button class="row" disabled={sent} onclick={() => use({ acc: o.acc, item: o.item })}><KeyRound size={18} /><span class="tx"><b class="cut">{i?.name || o.user || 'Untitled'}</b><span class="mut cut">{[o.user || 'No username', a?.name].filter(Boolean).join(', ')}</span></span></button></li>{/each}</ul>
     {#snippet footer()}<button class="btn" onclick={cancel}>Cancel</button>{/snippet}
   </Modal>
 {:else if p.stage === 'save' && acc}

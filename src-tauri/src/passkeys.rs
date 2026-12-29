@@ -129,6 +129,13 @@ fn introduce(aaguid: &[u8], id: &[u8], key: &SigningKey) -> Vec<u8> {
     v
 }
 
+/// What Windows and browsers list a passkey as. One website can have several with the same username, so the entry
+/// is named too, and the vault when there are more.
+fn label(user: &str, item: &str, vault: &str) -> String {
+    let place = [item, vault].into_iter().filter(|x| !x.is_empty() && *x != user).collect::<Vec<_>>().join(", ");
+    match (user.is_empty(), place.is_empty()) { (true, _) => place, (_, true) => user.into(), _ => format!("{user} ({place})") }
+}
+
 enum Stop {
     Missing,
     Exists,
@@ -208,29 +215,30 @@ impl Passkeys {
         if on {
             listen(core.clone());
             for (acc, keys) in core.passkeys_open() {
-                self.tell(&acc, &keys)?;
+                self.tell(&acc, &core.vault_label(&acc), &keys)?;
             }
         }
         self.state()
     }
     /// A vault was just read. Lets a waiting request look again, and keeps Windows' list current.
-    pub fn learned(self: &Arc<Self>, acc: &str, keys: Vec<Passkey>) {
+    pub fn learned(self: &Arc<Self>, acc: &str, vault: String, keys: Vec<Passkey>) {
         let _now = self.now.lock().unwrap();
         self.changed.notify_all();
         if self.saved.lock().unwrap().on {
             let (me, acc) = (self.clone(), acc.to_string());
-            thread::spawn(move || { let _ = me.tell(&acc, &keys); });
+            thread::spawn(move || { let _ = me.tell(&acc, &vault, &keys); });
         }
     }
     pub fn forget(&self, acc: &str) {
         let known = self.saved.lock().unwrap().ids.contains_key(acc);
         if known {
-            let _ = self.tell(acc, &[]);
+            let _ = self.tell(acc, "", &[]);
         }
     }
-    fn tell(&self, acc: &str, keys: &[Passkey]) -> Result<()> {
+    fn tell(&self, acc: &str, vault: &str, keys: &[Passkey]) -> Result<()> {
         let or = |a: &str, b: &str| if a.is_empty() { b.to_string() } else { a.to_string() };
-        let add: Vec<Value> = keys.iter().filter(|k| k.discoverable).map(|k| json!({ "id": B64.encode(&k.id), "rp": k.rp, "rp_name": or(&k.rp_name, &k.rp), "user": k.user, "user_name": or(&k.user_name, &k.item_name), "display": or(&k.display, &or(&k.user_name, &k.item_name)) })).collect();
+        let label = |k: &Passkey| label(&k.user_name, &k.item_name, vault);
+        let add: Vec<Value> = keys.iter().filter(|k| k.discoverable).map(|k| json!({ "id": B64.encode(&k.id), "rp": k.rp, "rp_name": or(&k.rp_name, &k.rp), "user": k.user, "user_name": label(k), "display": label(k) })).collect();
         let next = json!(add);
         // held throughout, so two readings of one vault can't be told in the wrong order
         let mut told = self.told.lock().unwrap();
@@ -370,8 +378,8 @@ impl Job<'_> {
         };
         let data = auth_data(&rp, counter, None);
         let signature = sign(&key, &data, &b64(&self.q["hash"]));
-        let who = if k.user_name.is_empty() { k.item_name.clone() } else { k.user_name.clone() };
-        Ok((format!("Signed in to {rp} as {who}"), json!({ "cred": B64.encode(&k.id), "data": B64.encode(data), "signature": B64.encode(signature), "user": k.user, "userName": k.user_name, "display": k.display })))
+        // whether the website takes it is something only the website knows
+        Ok((format!("Sent {rp} the passkey from {}", if k.item_name.is_empty() { &k.user_name } else { &k.item_name }), json!({ "cred": B64.encode(&k.id), "data": B64.encode(data), "signature": B64.encode(signature), "user": k.user, "userName": k.user_name, "display": k.display })))
     }
 
     fn make(&mut self) -> Done {
@@ -544,6 +552,12 @@ mod tests {
         assert_eq!((plain[32], &plain[33..]), (0x1d, &[0, 0, 0, 5][..]));
         let s = Signature::from_der(&sign(&again, &plain, &[3; 32])).unwrap();
         VerifyingKey::from_sec1_bytes(&point).unwrap().verify(&[&plain[..], &[3; 32]].concat(), &s).unwrap();
+    }
+    #[test]
+    fn passkeys_with_one_username_can_be_told_apart() {
+        assert_eq!(label("sam", "GitHub", ""), "sam (GitHub)");
+        assert_eq!(label("sam", "GitHub", "Work"), "sam (GitHub, Work)");
+        assert_eq!((label("", "GitHub", ""), label("sam", "sam", "")), ("GitHub".into(), "sam".into()));
     }
     #[test]
     fn dates_look_like_the_servers() {

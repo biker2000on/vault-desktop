@@ -185,7 +185,7 @@ Any server that speaks Bitwarden's protocol works, by its address, with `rbw` or
 ## Archive and duplicates
 
 - Archived items stay in the vault but out of lists, searches, browser filling and passkeys. Bitwarden needs Premium for it.
-- **Find duplicates** (Settings) groups logins with the same username and website in one vault. Merging gives the kept one the others' notes, websites, fields and one-time code, puts their passwords in its history, and only then moves them to the trash.
+- **Find duplicates** (Settings) groups logins with the same username and website in one vault. Merging gives the kept one the others' notes, websites, fields and one-time code, puts their passwords in its history, and only then moves them to the trash. Select logins in the list and choose **Merge** to do the same for ones with different usernames; the other username becomes a field.
 
 ## Updates
 
@@ -233,6 +233,7 @@ Settings, "Answer Windows passkey prompts" makes the app a passkey provider in W
 - Windows only accepts a provider with a package identity, and it closes a running app that has one when a request comes in. So the identity belongs to `vault-passkeys.exe`, and the app stays a normal program. The helper starts the app through Explorer when it is closed, because its own children would share its package.
 - The package is unsigned, so Windows must be in developer mode. Registering needs no admin rights. It points at the folder the app is in: after moving the app, turn the option off and on.
 - The helper checks Windows' signature on each request and on the Windows Hello answer. It never gets a private key. The app fetches a key from rbw for one signature and wipes it.
+- A login's details list its passkeys, and each can be deleted there. That can't be undone, and the website is not told.
 - Helper and app talk over a named pipe. The app only answers the helper it was shipped with.
 - While the option is on, Windows keeps the websites, usernames, entry names and vault names of the passkeys, so that two with one username can be told apart. `passkeys.json` holds only which account has which passkey id, so a prompt can ask for the right locked vault.
 - Not supported: vaults opened with `bw`, items that ask for the master password again or hide their password, keys other than ES256, and the PRF extension.

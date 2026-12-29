@@ -46,6 +46,14 @@ pub struct Attached {
     /// Stored in a format that only Bitwarden's own apps read.
     old: bool,
 }
+/// What the window shows of a passkey.
+#[derive(Clone, Serialize)]
+pub struct Shown {
+    id: String,
+    site: String,
+    user: String,
+    added: String,
+}
 /// What is known about a passkey without its key.
 #[derive(Clone)]
 pub struct Passkey {
@@ -109,9 +117,8 @@ pub struct Item {
     #[serde(rename = "fileList")]
     pub file_list: Vec<Attached>,
     passkeys: u64,
-    /// The websites they are for.
-    #[serde(rename = "passkeySites")]
-    sites: Vec<String>,
+    #[serde(rename = "passkeyList")]
+    shown_keys: Vec<Shown>,
     #[serde(skip)]
     keys: Vec<Passkey>,
     /// The exact revision, so a save can tell that something else changed the item.
@@ -232,7 +239,7 @@ impl Item {
             fixed,
             files: count(&v["files"], &v["attachments"]),
             file_list: list(&v["fileList"]).iter().filter_map(|f| Some(Attached { id: opt(&f["id"])?, name: s(&f["name"]), size: s(&f["size"]).parse().unwrap_or(0), old: f["old"] == true })).collect(),
-            sites: list(&v["passkeyList"]).iter().map(|k| s(&k["rpId"])).filter(|r| !r.is_empty()).collect(),
+            shown_keys: list(&v["passkeyList"]).iter().map(|k| Shown { id: s(&k["credentialId"]), site: s(&k["rpId"]), user: s(&k["userName"]), added: s(&k["creationDate"]) }).collect(),
             // items that ask for the password again, or hide it, never sign in from here
             keys: list(&v["passkeyList"]).iter().enumerate().filter(|_| !reprompt && !unseen && opt(&v["deletedDate"]).is_none() && opt(&v["archivedDate"]).is_none()).filter_map(|(index, k)| Some(Passkey {
                 item: opt(&v["id"])?, item_name: s(&v["name"]), rev: s(&v["revisionDate"]), index, id: crate::passkeys::cred_id(k["credentialId"].as_str()?)?, rp: opt(&k["rpId"])?, rp_name: s(&k["rpName"]),
@@ -246,7 +253,7 @@ impl Item {
     /// This item with everything in it, from what the client printed after the master password was given again.
     pub fn open(&self, v: &Value) -> Option<Item> {
         let mut i = Self::read_as(v, true)?;
-        (i.files, i.file_list, i.sites, i.passkeys, i.rev, i.changed) = (self.files, self.file_list.clone(), self.sites.clone(), self.passkeys, self.rev.clone(), self.changed.clone());
+        (i.files, i.file_list, i.shown_keys, i.passkeys, i.rev, i.changed) = (self.files, self.file_list.clone(), self.shown_keys.clone(), self.passkeys, self.rev.clone(), self.changed.clone());
         Some(i)
     }
     pub fn is_closed(&self) -> bool {
@@ -387,6 +394,8 @@ impl Item {
     /// The changes that put everything the others know into this one, or why that can't be done.
     pub fn merge(&self, others: &[&Item]) -> Result<Value, String> {
         let (mut uris, mut notes, mut totp, mut password) = (vec![], self.notes.clone(), self.data.get("totp").cloned(), self.data.get("password").cloned());
+        let user = |i: &Item| i.data.get("username").map(|u| u.trim().to_string()).unwrap_or_default();
+        let (mut username, mut names): (String, Vec<String>) = (user(self), vec![]);
         let (mut fields, mut history, mut older, mut folder, mut fav): (Vec<&Field>, Vec<&String>, Vec<&String>, _, _) = (vec![], vec![], vec![], self.folder.clone(), self.fav);
         for o in others {
             let places = |i: &Item| { let mut c = i.cols.clone(); c.sort(); c };
@@ -394,8 +403,12 @@ impl Item {
             if o.fields.iter().any(|f| f.kind > 2 && !self.fields.iter().any(|x| x.kind == f.kind && x.name == f.name)) { return Err(format!("{} has a linked field, which can't be moved. Keep that one.", o.name)) }
             let rule = |i: &Item, u: &String| i.uris.iter().position(|x| x == u).and_then(|n| i.matches.get(n).copied().flatten());
             if o.uris.iter().any(|u| self.uris.contains(u) && rule(self, u) != rule(o, u)) { return Err("They match the same website by different rules. Make those the same first.".into()) }
+            if o.passkeys > 0 && self.passkeys > 0 { return Err("Both have a passkey, and only one can stay. Open the one with the passkey you don't need and delete that passkey first.".into()) }
             if o.passkeys > 0 { return Err(format!("{} has a passkey, which can't be moved. Keep that one.", o.name)) }
             if o.files > 0 { return Err(format!("{} has attached files, which can't be moved. Keep that one.", o.name)) }
+            // logins the person picked may have different usernames, and the kept one has room for one
+            let u = user(o);
+            if username.is_empty() { username = u } else if !u.is_empty() && u.to_lowercase() != username.to_lowercase() && !names.contains(&u) && !self.fields.iter().any(|f| f.value == u) { names.push(u) }
             if let Some(t) = o.data.get("totp") {
                 if totp.as_ref().is_some_and(|x| x != t) { return Err("They have different one-time codes, so they may be two accounts.".into()) }
                 totp = Some(t.clone());
@@ -421,18 +434,26 @@ impl Item {
         if !history.is_empty() && history.len() + self.history.len() > 5 { return Err("Together they have more old passwords than Bitwarden keeps, so some would be lost.".into()) }
         let mut set = serde_json::Map::new();
         if notes != self.notes { set.insert("/notes".into(), notes.into()); }
+        if username != user(self) { set.insert("/login/username".into(), username.into()); }
         for (k, v) in [("totp", totp), ("password", password)] {
             if let Some(v) = v.filter(|v| self.data.get(k) != Some(v)) { set.insert(format!("/login/{k}"), v.into()); }
         }
         let mut ops = vec![];
-        if !set.is_empty() || !uris.is_empty() || !fields.is_empty() || !history.is_empty() || folder != self.folder || fav != self.fav {
+        if !set.is_empty() || !uris.is_empty() || !fields.is_empty() || !names.is_empty() || !history.is_empty() || folder != self.folder || fav != self.fav {
             ops.push(json!({
                 "op": "edit", "id": self.id, "revision": self.rev, "set": set, "history": history, "folder": folder, "favorite": fav,
                 "uris": (!uris.is_empty()).then(|| (0..self.uris.len()).map(|n| json!({ "from": n, "uri": null })).chain(uris.iter().map(|u| json!({ "from": null, "uri": u }))).collect::<Vec<_>>()),
-                "fields": (!fields.is_empty()).then(|| self.fields.iter().enumerate().map(|(n, f)| json!({ "from": n, "name": null, "value": null, "type": f.kind })).chain(fields.iter().map(|f| json!({ "from": null, "name": f.name, "value": f.value, "type": f.kind }))).collect::<Vec<_>>()),
+                "fields": (!fields.is_empty() || !names.is_empty()).then(|| self.fields.iter().enumerate().map(|(n, f)| json!({ "from": n, "name": null, "value": null, "type": f.kind })).chain(fields.iter().map(|f| json!({ "from": null, "name": f.name, "value": f.value, "type": f.kind }))).chain(names.iter().map(|n| json!({ "from": null, "name": "Other username", "value": n, "type": 0 }))).collect::<Vec<_>>()),
             }));
         }
         Ok(ops.into())
+    }
+    /// The change that takes one passkey out.
+    pub fn drop_passkey(&self, key: &str) -> Result<Value, String> {
+        if let Some(why) = self.fixed { return Err(why.into()) }
+        if !self.edit { return Err("You can view this login but not change it.".into()) }
+        let index = self.shown_keys.iter().position(|k| !key.is_empty() && k.id == key).ok_or("That passkey is no longer there.")?;
+        Ok(json!([{ "op": "removePasskey", "id": self.id, "revision": self.rev, "index": index }]))
     }
     /// The change that gives a login a new password. The old one stays in its history.
     pub fn new_password(&self, password: &str) -> Result<Value, String> {
@@ -693,6 +714,14 @@ mod tests {
         for bad in [json!({"files":1}), json!({"passkeys":1}), json!({"login":{"uris":[{"uri":"https://pay.shop.example","match":5}]}})] {
             assert!(a.merge(&[&item("d", bad.clone())]).is_err(), "{bad}");
         }
+        // picked by hand: the other username is kept too
+        let mail = item("v", json!({"login":{"username":"me@mail.example"}}));
+        let handle = item("w", json!({"passkeys":1,"passkeyList":[{"credentialId":"c1","rpId":"shop.example"}],"login":{"username":"me"}}));
+        assert_eq!(handle.merge(&[&mail]).unwrap()[0]["fields"], json!([{"from":null,"name":"Other username","value":"me@mail.example","type":0}]));
+        assert!(mail.merge(&[&handle]).unwrap_err().contains("Keep that one") && handle.merge(&[&handle]).unwrap_err().contains("Both have a passkey"));
+        assert_eq!(item("x", json!({"login":{"username":null}})).merge(&[&mail]).unwrap()[0]["set"]["/login/username"], "me@mail.example");
+        assert_eq!(handle.drop_passkey("c1").unwrap()[0]["index"], 0);
+        assert!(handle.drop_passkey("c2").is_err() && handle.drop_passkey("").is_err());
         // nothing gets lost or shown to more people without a word
         let (admins, everyone) = (item("p", json!({"organizationId":"o","collectionIds":["admins"]})), item("q", json!({"organizationId":"o","collectionIds":["everyone"]})));
         assert!(admins.merge(&[&everyone]).unwrap_err().contains("different collections"));

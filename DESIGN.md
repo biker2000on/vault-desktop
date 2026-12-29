@@ -191,7 +191,7 @@ A folder path is a route. Each vault is a coloured line, each folder a stop on i
 
 The material is enamel station signage around a ruled timetable: a deep blue shell on the title bar and sidebar, flat white (or night blue) working panes, one grotesque typeface, thin rules between rows. It is dense and quiet because the job is short: find a login, copy it, leave.
 
-This look was chosen by the agent, after the user asked it to pick one for the prototype and said they would review options later. It describes the shipped prototype accurately, but it is not yet a user-approved identity and is open to change after that review. The other candidates are in `.impeccable/mocks/decision/`.
+The user approved this look on 2026-12-29, after using the app daily. It is the design direction from here on, and the other sketches were dropped. New screens follow it, and changing the identity itself needs the user to ask for it.
 
 **Key Characteristics:**
 

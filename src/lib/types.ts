@@ -36,8 +36,8 @@ export interface Item {
   files?: number
   fileList?: Attached[]
   passkeys?: number
-  /** The websites its passkeys are for. */
-  passkeySites?: string[]
+  /** Empty when the item asks for the master password again, even while it is open. */
+  passkeyList?: { id: string; site: string; user: string; added: string }[]
   rev?: string
 }
 

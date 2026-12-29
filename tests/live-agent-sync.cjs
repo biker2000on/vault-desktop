@@ -10,7 +10,9 @@ let app, p, fail = 0, writes = 0, refuse = false
 const until = async (f, why) => { for (let n = 0; n < 60; n++) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)) } throw new Error('never happened: ' + why) }
 const stop = async () => { if (app && app.exitCode === null) { const g = new Promise((r) => app.on('exit', r)); app.kill(); await g } }
 async function start(pc) {
-  await stop(); const home = path.join(dir, pc), fresh = !fs.existsSync(home)
+  // the browser part of a closed app can hold the port a little longer, and the next one would start without it
+  await stop(); for (let n = 0; n < 100; n++) { if (await fetch('http://127.0.0.1:9343/json/version').then(() => false, () => true)) break; await new Promise((r) => setTimeout(r, 100)) }
+  const home = path.join(dir, pc), fresh = !fs.existsSync(home)
   app = spawn('src-tauri/target/debug/vault-desktop.exe', { env: { ...process.env, VAULT_DESKTOP_DIR: path.join(home, 'data'), WEBVIEW2_USER_DATA_FOLDER: path.join(home, 'web'), VAULT_DESKTOP_RBW_PREFIX: `${prefix}${pc}-`, VAULT_DESKTOP_RBW_SERVER: `http://127.0.0.1:${srv.address().port}/{email}`, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9343' } }); p = null
   for (let n = 0; n < 24 && !p; n++) { await new Promise((r) => setTimeout(r, 400)); try { const b = await chromium.connectOverCDP('http://127.0.0.1:9343'), q = b.contexts()[0].pages()[0]; q.setDefaultTimeout(5000); await q.locator('h1').waitFor(); p = q } catch {} }
   if (fresh) { await p.getByRole('button', { name: 'Add account' }).last().click(); await p.getByLabel('Email').fill(A.EMAIL); await p.getByLabel('Name in the sidebar').fill('Mine'); await p.locator('footer').getByRole('button', { name: 'Add account' }).click() } else await p.getByRole('treeitem', { name: /^Mine/ }).click()

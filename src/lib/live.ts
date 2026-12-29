@@ -130,6 +130,8 @@ export const live = {
   onQuickShow: (f: (item: string) => void) => listen<{ acc: string; item: string }>('show', (e) => f(`${e.payload.acc}:${e.payload.item}`)),
   onOpened: (f: (acc: string, vault: Vault) => void) => listen<{ acc: string; vault: View }>('opened', (e) => f(e.payload.acc, toVault(e.payload.acc, e.payload.vault))),
   updateCheck: () => invoke<Newer | null>('update_check'),
+  dupesPicked: (id: string, items: string[]) => invoke<Twins>('dupes_picked', { id, items }),
+  passkeyDrop: async (i: Item, key: string) => changed(i.acc, await invoke<RawChange>('passkey_drop', { ...at(i), key })),
   dupes: () => invoke<Twins[]>('dupes_find'),
   dupesMerge: async (id: string, keep: string, others: string[]) => changed(id, await invoke<RawChange>('dupes_merge', { id, keep, others })),
   passkeysState: () => invoke<PasskeyState>('passkeys_state'),

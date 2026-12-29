@@ -13,7 +13,24 @@ pub struct Group {
     /// Why the first can't take in the others.
     clash: Option<String>,
 }
+impl Group {
+    fn new(acc: &str, mut items: Vec<&Item>) -> Self {
+        items.sort_by(|a, b| b.weight().cmp(&a.weight()));
+        let (keep, rest) = items.split_first().unwrap();
+        Self { acc: acc.into(), same: rest.iter().all(|i| i.same_password(keep)), clash: keep.merge(rest).err(), items: items.iter().map(|i| i.id.clone()).collect() }
+    }
+}
 impl Core {
+    /// Logins the person picked, whether or not they look alike.
+    fn picked_dupes(&self, acc: &str, ids: &[String]) -> Result<Group> {
+        self.peek(acc, |v| {
+            let items = ids.iter().map(|i| v.item(i)).collect::<std::result::Result<Vec<_>, _>>()?;
+            if items.len() < 2 { return Err("Select two or more logins to merge.".into()) }
+            if let Some(i) = items.iter().find(|i| !i.can_merge()) { return Err(format!("{} can't be merged from here.", i.name)) }
+            if items.iter().any(|i| !i.same_owner(items[0])) { return Err("These belong to different owners. Merge works within your own logins, or within one organization.".into()) }
+            Ok(Group::new(acc, items))
+        })
+    }
     fn dupes(&self) -> Vec<Group> {
         let mut out = vec![];
         for (acc, s) in self.slots.lock().unwrap().iter() {
@@ -31,10 +48,7 @@ impl Core {
                 }
                 if g.len() < 2 { continue }
                 g.iter().for_each(|m| left[*m] = false);
-                let mut items: Vec<&Item> = g.iter().map(|m| list[*m]).collect();
-                items.sort_by(|a, b| b.weight().cmp(&a.weight()));
-                let (keep, rest) = items.split_first().unwrap();
-                out.push(Group { acc: acc.clone(), same: rest.iter().all(|i| i.same_password(keep)), clash: keep.merge(rest).err(), items: items.iter().map(|i| i.id.clone()).collect() });
+                out.push(Group::new(acc, g.iter().map(|m| list[*m]).collect()));
             }
         }
         out.sort_by_key(|g| (g.acc.clone(), g.items[0].clone()));
@@ -60,6 +74,15 @@ impl Core {
 #[tauri::command]
 pub async fn dupes_find(app: App<'_>) -> Result<Vec<Group>> {
     slow(&app, |c| Ok(c.dupes())).await
+}
+#[tauri::command]
+pub async fn dupes_picked(app: App<'_>, id: String, items: Vec<String>) -> Result<Group> {
+    slow(&app, move |c| c.picked_dupes(&id, &items)).await
+}
+/// Takes one passkey out of a login, for good.
+#[tauri::command]
+pub async fn passkey_drop(app: App<'_>, id: String, item: String, key: String) -> Result<Changed> {
+    slow(&app, move |c| { let ops = c.look(&id, &item, |i| i.drop_passkey(&key))?; c.change(&id, &ops) }).await
 }
 #[tauri::command]
 pub async fn dupes_merge(app: App<'_>, id: String, keep: String, others: Vec<String>) -> Result<Changed> {

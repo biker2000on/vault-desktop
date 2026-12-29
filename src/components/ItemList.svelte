@@ -49,6 +49,7 @@
     if (!store.sel.includes(i.id)) store.pick(i.id)
     const ids = store.sel.length ? store.sel : [i.id], one = ids.length === 1
     const agents = ids.filter((x) => { const y = store.itemById.get(x); return !!y && ['login', 'note'].includes(y.type) && !y.reprompt && y.name !== 'Vault Desktop settings' })
+    const mergeable = ids.length <= 10 && ids.every((x) => { const y = store.itemById.get(x); return !!y && y.type === 'login' && y.acc === i.acc && y.org === i.org && store.canEdit(y) && !y.archived })
     const entries: MenuEntry[] = isTrash
       ? [{ label: 'Restore', run: () => store.restore(ids) }, { label: 'Delete forever', danger: true, sep: true, run: () => (store.dialog = { kind: 'purge', ids }) }]
       : [
@@ -57,12 +58,13 @@
         ...(one ? [{ label: 'Edit', keys: 'Ctrl+E', sep: i.type === 'login', disabled: !store.canEdit(i), run: () => store.editItem(i) }, { label: 'Show in its folder', run: () => store.showItem(i) }] : []),
         ...(one && store.real && ['login', 'note'].includes(i.type) ? [{ label: 'Use as an MCP key', run: () => (store.dialog = { kind: 'agentSetup', item: i }) }, { label: 'Copy fnox reference', run: () => { void navigator.clipboard.writeText(i.id.slice(i.id.indexOf(':') + 1)); store.say(store.sharedWithAgents(i) ? 'fnox reference copied' : 'fnox reference copied. fnox can use it once you let agents use this item.') } }] : []),
         ...(store.real && agents.length ? [agents.every(store.agentsHaveItem) ? { label: 'Stop sharing with agents', run: () => store.shareItemsWithAgents(agents, false) } : { label: 'Let agents use this'.replace('this', one ? 'this' : 'these'), run: () => store.shareItemsWithAgents(agents.filter((x) => !store.agentsHaveItem(x)), true) }] : []),
+        ...(!one && store.real && mergeable ? [{ label: 'Merge…', run: () => (store.dialog = { kind: 'dupes', acc: i.acc, items: ids.map((x) => x.slice(x.indexOf(':') + 1)) }) }] : []),
         { label: moveWord, keys: 'Ctrl+M', run: () => store.askMove(ids) },
         { label: ids.every((x) => store.itemById.get(x)?.fav) ? 'Remove from favorites' : 'Add to favorites', run: () => store.favorite(ids) },
         { label: isArchive ? 'Move out of the archive' : 'Archive', run: () => store.archive(ids, !isArchive) },
         { label: 'Move to trash', keys: 'Del', danger: true, sep: true, run: () => store.trash(ids) },
       ]
-    const writes = ['Edit', 'Delete forever', moveWord, 'Remove from favorites', 'Add to favorites', 'Move to trash', 'Restore', 'Archive', 'Move out of the archive']
+    const writes = ['Edit', 'Merge…', 'Delete forever', moveWord, 'Remove from favorites', 'Add to favorites', 'Move to trash', 'Restore', 'Archive', 'Move out of the archive']
     const shown = entries.filter((x) => store.canWrite(i.acc) || !writes.includes(x.label))
     if (shown.length) store.menu = { x: e.clientX, y: e.clientY, entries: shown }
   }

@@ -74,7 +74,7 @@
 {:else if d?.kind === 'health'}<HealthDialog />
 {:else if d?.kind === 'portable'}<PortableDialog />
 {:else if d?.kind === 'browser'}<BrowserDialog />
-{:else if d?.kind === 'dupes'}<DupesDialog />
+{:else if d?.kind === 'dupes'}<DupesDialog acc={d.acc} items={d.items} />
 {:else if d?.kind === 'hello'}<HelloDialog acc={d.acc} />
 {:else if d?.kind === 'update'}<UpdateDialog />
 {:else if d?.kind === 'agentSetup'}<AgentSetup item={d.item} />

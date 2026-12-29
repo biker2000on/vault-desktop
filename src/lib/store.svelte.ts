@@ -18,7 +18,7 @@ export type Dialog =
   | { kind: 'movePlace'; place: 'folder' | 'col'; owner: string; path: string }
   | { kind: 'purge'; ids: string[] }
   | { kind: 'discard'; next: () => void }
-  | { kind: 'addAccount' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'generator' } | { kind: 'pairs' } | { kind: 'agents' } | { kind: 'sends' } | { kind: 'health' } | { kind: 'portable' } | { kind: 'browser' } | { kind: 'dupes' } | { kind: 'update' } | { kind: 'hello'; acc: string } | { kind: 'agentSetup'; item: Item } | { kind: 'pair'; from: Place }
+  | { kind: 'addAccount' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'generator' } | { kind: 'pairs' } | { kind: 'agents' } | { kind: 'sends' } | { kind: 'health' } | { kind: 'portable' } | { kind: 'browser' } | { kind: 'dupes'; acc?: string; items?: string[] } | { kind: 'update' } | { kind: 'hello'; acc: string } | { kind: 'agentSetup'; item: Item } | { kind: 'pair'; from: Place }
 export interface TreeEdit { mode: 'new' | 'rename'; place: 'folder' | 'col'; owner: string; path: string }
 export type Drag = { kind: 'items'; ids: string[] } | { kind: 'place'; place: 'folder' | 'col'; owner: string; path: string }
 
@@ -585,6 +585,10 @@ class Store {
     const x = await this.act(i.acc, async () => { const r = await live.fileAdd(i); if (!r) { none = true; throw 'none' } return r }, true)
     if (none) return
     this.say(typeof x === 'string' ? `Not added: ${x}` : `${x.name} added`)
+  }
+  async removePasskey(i: Item, key: string, site: string) {
+    if (this.blocked([i.acc])) return
+    if (typeof (await this.act(i.acc, () => live.passkeyDrop(i, key))) !== 'string') this.say(`Passkey for ${site} deleted from ${i.name}`)
   }
   async removeFile(i: Item, file: string, name: string) {
     if (this.blocked([i.acc])) return

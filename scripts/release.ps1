@@ -11,10 +11,11 @@ $env:RUSTFLAGS = "-C target-feature=+crt-static -C link-arg=/PDBALTPATH:%_PDB% -
 $env:CL = "/d1trimfile:$HOME\"
 function Build($dir, $name) { $env:CARGO_TARGET_DIR = "$Out/build-$name"; Push-Location $dir; try { cargo build --release --locked } finally { Pop-Location } }
 
-Build $rbwDir 'rbw'; Build "$root/agent-cli" 'agent'; Build "$root/passkey-helper" 'passkeys'
-foreach ($d in 'rbw', 'agent', 'passkeys') { New-Item -ItemType Directory -Force "$root/src-tauri/$d" | Out-Null }
+Build $rbwDir 'rbw'; Build "$root/agent-cli" 'agent'; Build "$root/passkey-helper" 'passkeys'; Build "$root/typer" 'typer'
+foreach ($d in 'rbw', 'agent', 'passkeys', 'typer') { New-Item -ItemType Directory -Force "$root/src-tauri/$d" | Out-Null }
 Copy-Item "$Out/build-rbw/release/rbw.exe", "$Out/build-rbw/release/rbw-agent.exe", "$rbwDir/LICENSE" "$root/src-tauri/rbw"
 Copy-Item "$Out/build-agent/release/vault-agent.exe", "$root/agent-cli/provider.lua" "$root/src-tauri/agent"
+Copy-Item "$Out/build-typer/release/vault-typer.exe" "$root/src-tauri/typer"
 # package/AppxManifest.xml is a template: the build writes the filled one beside the program
 Copy-Item "$Out/build-passkeys/release/vault-passkeys.exe", "$root/passkey-helper/package/logo.*" "$root/src-tauri/passkeys"
 Copy-Item "$Out/build-passkeys/release/AppxManifest.xml" "$root/src-tauri/passkeys"
@@ -36,4 +37,4 @@ function Pack($name, $files) {
 }
 $app = "$Out/build-app/release"
 Pack 'rbw' @("$Out/build-rbw/release/rbw.exe", "$Out/build-rbw/release/rbw-agent.exe", "$rbwDir/LICENSE", "$rbwDir/WINDOWS.md")
-Pack 'vault-desktop' @("$app/vault-desktop.exe", "$app/rbw", "$app/agent", "$app/passkeys", "$root/README.md", "$root/LICENSE")
+Pack 'vault-desktop' @("$app/vault-desktop.exe", "$app/rbw", "$app/agent", "$app/passkeys", "$app/typer", "$root/README.md", "$root/LICENSE")

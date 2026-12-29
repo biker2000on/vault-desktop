@@ -8,6 +8,7 @@
   import Pane from './Pane.svelte'
   import StartSetting from './StartSetting.svelte'
   import ShortcutSetting from './ShortcutSetting.svelte'
+  import TyperSetting from './TyperSetting.svelte'
   import PasskeySetting from './PasskeySetting.svelte'
   import PairsPane from './PairsPane.svelte'
   import DupesDialog from './DupesDialog.svelte'
@@ -24,7 +25,7 @@
     { name: 'General', list: [
       { id: 'look', name: 'Appearance', icon: Palette, has: ['Theme', 'Compact rows'], words: 'look dark light colour color density' },
       { id: 'startup', name: 'Startup and updates', icon: Power, has: ['Keep running in the tray when closed', 'Start with Windows, in the tray', ...(real ? ['Check GitHub daily for a new version'] : [])], words: 'boot login background version release', show: store.native },
-      { id: 'quick', name: 'Quick search and typing', icon: TextCursorInput, has: ['Quick search over any app', 'Type into other apps as'], words: 'hotkey global shortcut keyboard paste remote desktop', show: real },
+      { id: 'quick', name: 'Quick search and typing', icon: TextCursorInput, has: ['Quick search over any app', 'Type into other apps as', 'Type into VMware machines'], words: 'hotkey global shortcut keyboard paste remote desktop vmware virtual machine vm citrix clickpaste', show: real },
     ] },
     { name: 'Vaults', list: [
       { id: 'security', name: 'Security', icon: ShieldCheck, has: ['Clear clipboard after', 'Lock all vaults when idle for', ...fast.map((a) => `Unlock ${a.name} with Windows Hello`)], words: 'timeout fingerprint face pin biometric copy password' },
@@ -110,7 +111,8 @@
       {:else if here === 'quick'}<Pane title="Quick search and typing"><div>
         <ShortcutSetting />
         <label class="set"><span>Type into other apps as</span><select bind:value={store.prefs.typeAs} onchange={save}><option value="keys">Key presses</option><option value="text">Characters</option></select></label></div>
-        <p class="mut">Key presses work in remote desktops and virtual machines. Characters suit other keyboard layouts.</p></Pane>
+        <p class="mut">Key presses work in remote desktops, Citrix and virtual machines. Characters suit other keyboard layouts.</p>
+        {#if real}<TyperSetting />{/if}</Pane>
       {:else if here === 'security'}<Pane title="Security"><div>
         <label class="set"><span>Clear clipboard after</span><select bind:value={store.prefs.clearAfter} onchange={save}><option value={10}>10 seconds</option><option value={30}>30 seconds</option><option value={60}>1 minute</option><option value={0}>Never</option></select></label>
         <label class="set"><span>Lock all vaults when idle for</span><select bind:value={store.prefs.lockAfter} onchange={save}><option value={5}>5 minutes</option><option value={15}>15 minutes</option><option value={60}>1 hour</option><option value={0}>Never</option></select></label>

@@ -14,6 +14,8 @@ type RawReply = { state: 'open'; vault: View } | { state: 'code'; kind: 'twostep
 export interface Vault { orgs: Org[]; places: Place[]; items: Item[]; sends: Send[]; premium: boolean }
 export type Reply = { state: 'open'; vault: Vault } | Exclude<RawReply, { state: 'open' }>
 export interface EngineInfo { name: Engine; caps: { collections: boolean; write: boolean }; version: string | null; problem: string | null }
+/** `old`: set up by an earlier version. */
+export type TyperState = 'on' | 'old' | 'off'
 export type PasskeyState = 'unsupported' | 'off' | 'waiting' | 'on'
 /** A Windows passkey request that needs a person: to unlock a vault, choose a passkey, or choose where a new one goes. */
 export interface PasskeyPrompt { id: string; stage: 'unlock' | 'pick' | 'save'; rp: string; user: string; accounts: string[]; options: { acc: string; item: string; user: string }[] }
@@ -134,6 +136,8 @@ export const live = {
   passkeyDrop: async (i: Item, key: string) => changed(i.acc, await invoke<RawChange>('passkey_drop', { ...at(i), key })),
   dupes: () => invoke<Twins[]>('dupes_find'),
   dupesMerge: async (id: string, keep: string, others: string[]) => changed(id, await invoke<RawChange>('dupes_merge', { id, keep, others })),
+  typerState: () => invoke<TyperState>('typer_state'),
+  typerSet: (on: boolean) => invoke<TyperState>('typer_set', { on }),
   passkeysState: () => invoke<PasskeyState>('passkeys_state'),
   passkeysSet: (on: boolean) => invoke<PasskeyState>('passkeys_set', { on }),
   passkeysSettings: () => invoke<void>('passkeys_settings'),

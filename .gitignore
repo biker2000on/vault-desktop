@@ -6,6 +6,7 @@ src-tauri/gen
 src-tauri/rbw
 src-tauri/agent
 src-tauri/passkeys
+src-tauri/typer
 # design notes and screenshots
 .impeccable
 PRODUCT.md

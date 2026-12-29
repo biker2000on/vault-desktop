@@ -74,7 +74,7 @@ The test copies of the app open off the screen and never take the focus. `$env:V
 | `src-tauri/src/startup.rs` | Starting with Windows |
 | `src-tauri/src/agents/browser.rs`, `browser-extension/` | Filling and saving logins in Chrome, Edge, Brave and Firefox |
 | `src-tauri/src/quick.rs`, `src/Quick.svelte` | Quick search over other programs |
-| `src-tauri/src/typing.rs` | Typing into other programs |
+| `src-tauri/src/typing.rs`, `typer/` | Typing into other programs, and the helper for VMware machines |
 | `src-tauri/src/hello.rs` | Unlocking with Windows Hello |
 | `src-tauri/src/dupes.rs`, `update.rs` | Duplicate logins; the update notice |
 | `src-tauri/src/tray.rs` | Tray icon, and closing to the tray |
@@ -175,6 +175,8 @@ Build: `cargo build --release` in `agent-cli`, then copy `vault-agent.exe` and `
 - **Ctrl+Shift+Space** (Settings changes it) opens a small search box over any program (`src/Quick.svelte`, `src-tauri/src/quick.rs`). Enter copies the password, Ctrl+Enter the username, Alt+Enter the code. It gets names, usernames, websites and places, never a hidden value, and is emptied when it closes.
 - **Ctrl+T** there types the password into the window that was in front, Ctrl+Shift+T the username, a Tab and the password. From an item's menu, the app steps aside and types where the next click goes; Esc cancels. This is for remote consoles and windows that block pasting, after the idea of [ClickPaste](https://github.com/Collective-Software/ClickPaste).
 - Typing stops when another window comes to the front. Windows doesn't let it type into programs that run as administrator.
+- **VMware machines** need `vault-typer.exe` (`typer/`). A machine's screen belongs to `vmware-vmx.exe`, which runs as the system, so Windows hides clicks on it from ordinary programs and drops their keys while reporting them as sent. **Settings > Quick search and typing > Type into VMware machines** copies the helper to `Program Files\Vault Desktop`, signs it with a certificate made on that PC, trusts the certificate there and deletes its key, all after one administrator prompt. That gives the helper Windows' accessibility right (`uiAccess`). It gets the text only after the click, and types only into ordinary programs and VMware's own `vmware-vmx.exe` in Program Files, not into other administrator programs. Turn it off before uninstalling, which removes the helper and the certificate.
+- Any program on the PC can start the helper, and so could type into a machine. It can't get anything out of a vault that way.
 
 ## Unlocking with Windows Hello
 

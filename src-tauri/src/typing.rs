@@ -1,25 +1,28 @@
 //! Types a value into another program as if from the keyboard, for places that don't allow pasting: remote desktops,
 //! virtual machine consoles, and windows that block the clipboard. ClickPaste gave the idea of clicking on the target.
-use crate::{engine::{Result, Secret}, slow, tray, App};
+//!
+//! The screen of a VMware machine belongs to a system process, so Windows hides clicks on it from us and drops our keys.
+//! `vault-typer` does it there. Windows lets it because it is signed and sits in Program Files, which `setup` arranges.
+use crate::{engine::{Result, Secret}, passkeys::is_helper, slow, tray, App};
 use std::{
-    sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering::SeqCst},
-    thread,
-    time::{Duration, Instant},
+    fs::File, io::{Read, Write}, os::windows::io::{AsRawHandle, FromRawHandle}, path::{Path, PathBuf},
+    sync::{atomic::{AtomicBool, AtomicU32, Ordering::SeqCst}, mpsc}, thread, time::{Duration, Instant},
 };
 use tauri::Manager;
-use windows::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM},
-    Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
-    System::Threading::{GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use windows::{core::{w, HSTRING, PCWSTR}, Win32::{
+    Foundation::{CloseHandle, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, HWND},
+    Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
+    System::{Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT}, Threading::{GetExitCodeProcess, WaitForSingleObject}},
+    UI::{Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW}, WindowsAndMessaging::*},
+}};
 
-/// Remote consoles lose keys that come faster.
-const PACE: Duration = Duration::from_millis(12);
+#[path = "../../typer/src/keys.rs"]
+mod keys;
+use keys::{Reach, Spot};
+
+/// Goes up when the helper changes in a way that needs a new copy in Program Files.
+const VERSION: &str = "1";
 static BUSY: AtomicBool = AtomicBool::new(false);
-/// 0 while waiting, 1 after a click, 2 after Esc.
-static TARGET: AtomicIsize = AtomicIsize::new(0);
-static CLICK: AtomicU8 = AtomicU8::new(0);
 
 /// Only one at a time, however it ends.
 struct Turn;
@@ -46,148 +49,92 @@ pub fn bring(w: isize) -> bool {
     while front() != w && Instant::now() < end { thread::sleep(Duration::from_millis(15)) }
     front() == w
 }
-unsafe fn raised(process: HANDLE) -> Option<bool> {
-    let mut t = HANDLE::default();
-    OpenProcessToken(process, TOKEN_QUERY, &mut t).ok()?;
-    let (mut e, mut n) = (TOKEN_ELEVATION::default(), 0);
-    let r = GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as _), size_of::<TOKEN_ELEVATION>() as u32, &mut n);
-    let _ = CloseHandle(t);
-    r.ok().map(|()| e.TokenIsElevated != 0)
+
+// ---------- the helper
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into())).join("Vault Desktop")
 }
-/// Windows silently drops keys meant for a program with more rights than ours.
-unsafe fn out_of_reach(pid: u32) -> bool {
-    if raised(GetCurrentProcess()) == Some(true) { return false }
-    let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return true };
-    let r = raised(p);
-    let _ = CloseHandle(p);
-    r != Some(false)
+/// The helper, once it is set up. Tests use the one they built, which can do no more than the app.
+fn helper() -> Option<PathBuf> {
+    if cfg!(debug_assertions) { return std::env::var_os("VAULT_DESKTOP_TYPER").map(PathBuf::from).filter(|p| p.exists()) }
+    let p = home().join("vault-typer.exe");
+    (p.exists() && std::fs::read_to_string(home().join("version.txt")).is_ok_and(|v| v.trim() == VERSION)).then_some(p)
 }
-fn key(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
-    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }
+/// Starts a program the way Explorer does, the only way Windows gives one more rights.
+fn start(program: &Path, args: &str, admin: bool) -> std::result::Result<HANDLE, windows::core::Error> {
+    let (file, args) = (HSTRING::from(program), HSTRING::from(args));
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: if admin { w!("runas") } else { w!("open") }, lpFile: PCWSTR(file.as_ptr()), lpParameters: PCWSTR(args.as_ptr()),
+        nShow: SW_HIDE.0, ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut i)? };
+    Ok(i.hProcess)
 }
-/// A key by its place on the keyboard as well as its meaning, because a remote console only sees the place.
-unsafe fn press(vk: VIRTUAL_KEY, up: bool, far: bool) -> INPUT {
-    let mut f = KEYBD_EVENT_FLAGS(0);
-    if up { f |= KEYEVENTF_KEYUP }
-    if far { f |= KEYEVENTF_EXTENDEDKEY }
-    key(vk.0, MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) as u16, f)
-}
-/// The keys that make a character on this layout, or the character itself when no key does.
-unsafe fn strokes(c: u16, layout: HKL, plain: bool) -> Vec<INPUT> {
-    let named = match c { 9 => Some(VK_TAB), 10 | 13 => Some(VK_RETURN), _ => None };
-    if let Some(k) = named { return vec![press(k, false, false), press(k, true, false)] }
-    let r = VkKeyScanExW(c, layout);
-    let (vk, shift) = (VIRTUAL_KEY((r & 0xff) as u16), (r >> 8) & 0xff);
-    // an accent key waits for the next letter and would swallow it
-    let accent = MapVirtualKeyExW(vk.0 as u32, MAPVK_VK_TO_CHAR, Some(layout)) & 0x8000_0000 != 0;
-    if plain || r == -1 || shift & !7 != 0 || accent {
-        return vec![key(0, c, KEYEVENTF_UNICODE), key(0, c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)];
+/// A helper at work, at the other end of a pipe that only it may use.
+struct Hand { pipe: File }
+impl Hand {
+    fn call(helper: &Path, what: &str) -> Result<Hand> {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let id = format!("vault-desktop-typer-{}-{}", std::process::id(), N.fetch_add(1, SeqCst));
+        let path = format!(r"\\.\pipe\{id}");
+        let h = unsafe { CreateNamedPipeW(&HSTRING::from(&path), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536, 65536, 0, None) };
+        if h.is_invalid() { return Err("The typing helper couldn't be reached.".into()) }
+        let pipe = unsafe { File::from_raw_handle(h.0) };
+        let p = start(helper, &format!("{id} {what}"), false).map_err(|e| format!("The typing helper didn't start: {}", e.message()))?;
+        unsafe { let _ = CloseHandle(p); }
+        let (tell, told) = mpsc::channel();
+        let wait = thread::spawn(move || {
+            let ok = match unsafe { ConnectNamedPipe(HANDLE(pipe.as_raw_handle()), None) } { Err(e) => e.code() == ERROR_PIPE_CONNECTED.to_hresult(), Ok(()) => true };
+            let _ = tell.send(());
+            (pipe, ok)
+        });
+        // a helper that never came would leave us waiting, so we knock ourselves
+        if told.recv_timeout(Duration::from_secs(10)).is_err() { let _ = std::fs::OpenOptions::new().read(true).write(true).open(&path); }
+        let (pipe, ok) = wait.join().map_err(|_| "The typing helper couldn't be reached.")?;
+        if ok && is_helper(&pipe, helper) { Ok(Hand { pipe }) } else { Err("The typing helper didn't answer.".into()) }
     }
-    // the right Alt key alone is AltGr; adding Ctrl confuses remote consoles
-    let mut hold = vec![];
-    if shift & 1 != 0 { hold.push((VK_LSHIFT, false)) }
-    if shift & 6 == 6 { hold.push((VK_RMENU, true)) } else {
-        if shift & 2 != 0 { hold.push((VK_LCONTROL, false)) }
-        if shift & 4 != 0 { hold.push((VK_LMENU, false)) }
+    fn line(&mut self) -> Result<String> {
+        let (mut v, mut b) = (vec![], [0u8]);
+        while v.len() < 1000 {
+            match self.pipe.read(&mut b) {
+                Ok(1) if b[0] == b'\n' => return Ok(String::from_utf8_lossy(&v).into_owned()),
+                Ok(1) => v.push(b[0]),
+                _ => break,
+            }
+        }
+        // it may have died while the pointer was a cross
+        keys::arrow();
+        Err("The typing helper stopped before it was done.".into())
     }
-    let mut v: Vec<_> = hold.iter().map(|(k, far)| press(*k, false, *far)).collect();
-    v.extend([press(vk, false, false), press(vk, true, false)]);
-    v.extend(hold.iter().rev().map(|(k, far)| press(*k, true, *far)));
-    v
-}
-unsafe fn send(list: &[INPUT]) -> Result<()> {
-    if SendInput(list, size_of::<INPUT>() as i32) as usize == list.len() { Ok(()) } else { Err("Windows did not let the app type there.".into()) }
+    /// False when the person changed their mind.
+    fn ready(&mut self) -> Result<bool> {
+        match self.line()?.as_str() { "ready" => Ok(true), "no" => Ok(false), e => Err(e.trim_start_matches("bad ").into()) }
+    }
+    fn write(mut self, text: &Secret, plain: bool) -> Result<()> {
+        let mut head = vec![plain as u8];
+        head.extend((text.len() as u32).to_le_bytes());
+        self.pipe.write_all(&head).and_then(|()| self.pipe.write_all(text.as_bytes())).map_err(|_| "The typing helper stopped before it was done.")?;
+        match self.line()?.as_str() { "ok" => Ok(()), e => Err(e.trim_start_matches("bad ").into()) }
+    }
 }
 
-/// Types into the window in front, if it is the one that was meant.
-fn write(text: &Secret, plain: bool, into: isize) -> Result<()> {
-    unsafe {
-        let w = GetForegroundWindow();
-        if w.is_invalid() || into != w.0 as isize { return Err("The window you chose isn't in front, so nothing was typed.".into()) }
-        let mut pid = 0;
-        let thread = GetWindowThreadProcessId(w, Some(&mut pid));
-        if pid == GetCurrentProcessId() { return Err("That is Vault Desktop itself, so nothing was typed. Choose another window.".into()) }
-        if out_of_reach(pid) { return Err("That program runs as administrator, so Windows doesn't let other programs type into it.".into()) }
-        // a key that is still down would turn the text into shortcuts
-        let end = Instant::now() + Duration::from_secs(4);
-        while [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0) {
-            if Instant::now() > end { return Err("Let go of Ctrl, Shift and Alt, then try again.".into()) }
-            thread::sleep(Duration::from_millis(20));
-        }
-        let layout = GetKeyboardLayout(thread);
-        let caps = !plain && GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0;
-        let flip = || send(&[press(VK_CAPITAL, false, false), press(VK_CAPITAL, true, false)]);
-        if caps { flip()? }
-        let mut done = Ok(());
-        for c in text.encode_utf16() {
-            // the rest of a password must not end up in a window that jumped to the front
-            if GetForegroundWindow() != w { done = Err("Another window came to the front, so typing stopped partway.".into()); break }
-            done = send(&strokes(c, layout, plain));
-            if done.is_err() { break }
-            thread::sleep(PACE);
-        }
-        if caps { flip()? }
-        done
-    }
-}
 /// Types into a window that was in front before ours.
 pub fn into(w: isize, text: &Secret, plain: bool) -> Result<()> {
     let _one = Turn::take()?;
     if !bring(w) { return Err("The other window didn't come back to the front, so nothing was typed.".into()) }
     // it needs a moment to give its text box the focus back
     thread::sleep(Duration::from_millis(120));
-    write(text, plain, w)
-}
-
-unsafe extern "system" fn mouse(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if n >= 0 && w.0 as u32 == WM_LBUTTONUP {
-        // the window under the pointer is the one that gets the text, whatever comes to the front after it
-        let w = GetAncestor(WindowFromPoint((*(l.0 as *const MSLLHOOKSTRUCT)).pt), GA_ROOT);
-        TARGET.store(w.0 as isize, SeqCst);
-        CLICK.store(1, SeqCst); PostQuitMessage(0) }
-    CallNextHookEx(None, n, w, l)
-}
-unsafe extern "system" fn escape(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if n >= 0 && (*(l.0 as *const KBDLLHOOKSTRUCT)).vkCode == VK_ESCAPE.0 as u32 {
-        if w.0 as u32 == WM_KEYDOWN { CLICK.store(2, SeqCst); PostQuitMessage(0) }
-        return LRESULT(1);
+    if keys::reach(keys::focused()) == Reach::Machine {
+        let mut h = Hand::call(&helper().ok_or(keys::NEEDS_HELP)?, &format!("now {w}"))?;
+        h.ready()?;
+        return h.write(text, plain);
     }
-    CallNextHookEx(None, n, w, l)
-}
-/// Turns the pointer into a cross until it is dropped.
-struct Cross;
-impl Cross {
-    fn show() -> Cross {
-        unsafe {
-            for which in [OCR_NORMAL, OCR_IBEAM, OCR_HAND] {
-                if let Some(c) = LoadCursorW(None, IDC_CROSS).ok().and_then(|c| CopyIcon(HICON(c.0)).ok()) { let _ = SetSystemCursor(HCURSOR(c.0), which); }
-            }
-        }
-        Cross
-    }
-}
-impl Drop for Cross {
-    fn drop(&mut self) {
-        unsafe { let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
-    }
-}
-/// Waits for the person's next click. False when they pressed Esc or didn't click within a minute.
-fn clicked() -> Result<bool> {
-    CLICK.store(0, SeqCst);
-    unsafe {
-        let bad = |e: windows::core::Error| format!("Windows didn't let the app wait for a click: {}", e.message());
-        let m = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0).map_err(bad)?;
-        let k = SetWindowsHookExW(WH_KEYBOARD_LL, Some(escape), None, 0).map_err(bad);
-        let cross = Cross::show();
-        let timer = SetTimer(None, 0, 60_000, None);
-        let mut msg = MSG::default();
-        while k.is_ok() && GetMessageW(&mut msg, None, 0, 0).0 > 0 && msg.message != WM_TIMER {}
-        let _ = KillTimer(None, timer);
-        drop(cross);
-        let _ = UnhookWindowsHookEx(m);
-        let _ = UnhookWindowsHookEx(k?);
-    }
-    Ok(CLICK.load(SeqCst) == 1)
+    let mut class = [0u16; 64];
+    let n = unsafe { GetClassNameW(HWND(w as *mut _), &mut class) } as usize;
+    // VMware keeps the keys to itself until its machine is clicked
+    if String::from_utf16_lossy(&class[..n]) == "VMUIFrame" { return Err("The machine isn't taking keys yet. Use Type into another app on the item, then click inside the machine.".into()) }
+    keys::write(text, plain, Spot { window: w, inner: 0 })
 }
 
 /// Types one of an item's values where the person clicks next. False when they changed their mind.
@@ -198,16 +145,65 @@ pub async fn type_at_click(window: tauri::WebviewWindow, app: App<'_>, id: Strin
         // only to say at once when there is nothing to type
         drop(c.typed(&id, &item, &what)?);
         let _one = Turn::take()?;
+        // With no window in front, the next click always brings one there, even where Windows hides the click itself.
+        // It also keeps VMware from taking the pointer as soon as it moves over a machine.
+        unsafe { let _ = SetForegroundWindow(GetShellWindow()); }
         if let Some(w) = &main { let _ = w.minimize(); }
-        if !thread::spawn(clicked).join().map_err(|_| "Waiting for a click failed.")?? { return Ok(false) }
-        // the click reaches the other program only after we have seen it
-        thread::sleep(Duration::from_millis(250));
-        // read now, so a vault that locked in the meantime stays shut
-        let text = c.typed(&id, &item, &what)?;
-        write(&text, plain, TARGET.load(SeqCst)).map(|()| true)
+        // the text is read only after the click, so a vault that locked in the meantime stays shut
+        if let Some(p) = helper() {
+            let mut h = Hand::call(&p, "click")?;
+            if !h.ready()? { return Ok(false) }
+            return h.write(&c.typed(&id, &item, &what)?, plain).map(|()| true);
+        }
+        let Some(spot) = thread::spawn(keys::clicked).join().map_err(|_| "Waiting for a click failed.")?? else { return Ok(false) };
+        keys::write(&c.typed(&id, &item, &what)?, plain, spot).map(|()| true)
     }).await;
     if !matches!(r, Ok(true)) { tray::open(window.app_handle()) }
     r
+}
+
+// ---------- setting it up
+const NAME: &str = "CN=Vault Desktop typing helper (this PC only)";
+/// Windows wants a trusted signature. The key that makes it is thrown away at once, so it can never sign anything else.
+fn script(on: bool, from: &Path) -> String {
+    let q = |s: &str| s.replace('\'', "''");
+    let head = format!(r#"$ErrorActionPreference='Stop'; $env:PSModulePath="$PSHOME\Modules;$env:ProgramFiles\WindowsPowerShell\Modules"
+$n='{NAME}'; $d=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Vault Desktop'; $x="$d\vault-typer.exe"
+function Clear-Trust {{ foreach($s in 'My','CA','Root'){{ Get-ChildItem "Cert:\LocalMachine\$s" | Where-Object {{ $_.Subject -eq $n }} | ForEach-Object {{ if($_.HasPrivateKey){{ Remove-Item $_.PSPath -DeleteKey }} else {{ Remove-Item $_.PSPath }} }} }} }}
+function Clear-Files {{ foreach($f in $x,"$d\version.txt"){{ if(Test-Path -LiteralPath $f){{ Remove-Item -LiteralPath $f -Force }} }}; if((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)){{ Remove-Item -LiteralPath $d }} }}
+"#, NAME = q(NAME));
+    if !on { return head + "try { Clear-Files; Clear-Trust } catch { exit 1 }; exit 0" }
+    head + &format!(r#"try {{
+Clear-Files; Clear-Trust; [void](New-Item -ItemType Directory -Force $d); Copy-Item -LiteralPath '{}' $x
+$c=New-SelfSignedCertificate -Type CodeSigningCert -Subject $n -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(30)
+$p=New-Object Security.Cryptography.X509Certificates.X509Certificate2 (,$c.RawData)
+$s=New-Object Security.Cryptography.X509Certificates.X509Store 'Root','LocalMachine'; $s.Open('ReadWrite'); $s.Add($p); $s.Close()
+$r=Set-AuthenticodeSignature -LiteralPath $x -Certificate $c -HashAlgorithm SHA256
+Remove-Item "Cert:\LocalMachine\My\$($c.Thumbprint)" -DeleteKey
+if($r.Status -ne 'Valid'){{ throw 'signature' }}
+Set-Content -LiteralPath "$d\version.txt" '{VERSION}' -Encoding ascii
+}} catch {{ try {{ Clear-Files }} catch {{}}; try {{ Clear-Trust }} catch {{}}; exit 1 }}; exit 0"#, q(&from.display().to_string()))
+}
+#[tauri::command]
+pub fn typer_state() -> &'static str {
+    if helper().is_some() { "on" } else if home().join("vault-typer.exe").exists() { "old" } else { "off" }
+}
+/// Sets the helper up or takes it away. Windows asks the person for administrator approval.
+#[tauri::command]
+pub async fn typer_set(app: App<'_>, on: bool) -> Result<&'static str> {
+    slow(&app, move |_| {
+        use base64::Engine;
+        let from = std::env::current_exe().unwrap_or_default().with_file_name("typer").join("vault-typer.exe");
+        if on && !from.exists() { return Err("The typing helper is missing from this copy of Vault Desktop.".into()) }
+        let code = base64::engine::general_purpose::STANDARD.encode(script(on, &from).encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+        let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let p = start(&shell, &format!("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {code}"), true)
+            .map_err(|e| if e.code() == ERROR_CANCELLED.to_hresult() { "You didn't approve it, so nothing changed.".to_string() } else { format!("Windows couldn't start the setup: {}", e.message()) })?;
+        let mut code = 1;
+        unsafe { WaitForSingleObject(p, 90_000); let _ = GetExitCodeProcess(p, &mut code); let _ = CloseHandle(p); }
+        if code != 0 { return Err(if on { "The setup didn't finish, so typing into VMware machines is still off." } else { "The helper couldn't be removed. Wait until nothing is being typed, then try again." }.into()) }
+        Ok(typer_state())
+    }).await
 }
 impl crate::Core {
     /// `login` is the username, a Tab, then the password.
@@ -222,15 +218,16 @@ impl crate::Core {
 }
 #[cfg(test)]
 #[test]
-fn every_character_gets_a_key_or_is_sent_as_itself() {
-    unsafe {
-        let layout = GetKeyboardLayout(0);
-        for c in "aZ9 !@#~\\é漢".encode_utf16() {
-            let v = strokes(c, layout, false);
-            assert!(v.len() >= 2 && v.len() % 2 == 0);
-            let ups = v.iter().filter(|i| i.Anonymous.ki.dwFlags.contains(KEYEVENTF_KEYUP)).count();
-            assert_eq!(ups * 2, v.len(), "every key that goes down comes up");
-        }
-        assert!(strokes('a' as u16, layout, true)[0].Anonymous.ki.dwFlags.contains(KEYEVENTF_UNICODE));
+fn the_setup_script_is_what_powershell_expects() {
+    for (on, name) in [(true, "typer-on"), (false, "typer-off")] {
+        let f = std::env::temp_dir().join(format!("{name}-{}.ps1", std::process::id()));
+        std::fs::write(&f, script(on, Path::new(r"C:\it's here\vault-typer.exe"))).unwrap();
+        // only reads the script, never runs it
+        let ask = format!("$e=$null; [void][Management.Automation.Language.Parser]::ParseFile('{}',[ref]$null,[ref]$e); $e.Count", f.display());
+        let o = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", &ask]).output().unwrap();
+        let _ = std::fs::remove_file(&f);
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "0");
     }
+    // Windows refuses longer command lines
+    assert!(script(true, Path::new(r"C:\x")).len() * 2 * 4 / 3 < 30_000);
 }

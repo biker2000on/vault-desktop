@@ -51,8 +51,12 @@ fn open() -> Res<File> {
                 // 231: every line is busy for a moment
                 if e.raw_os_error() != Some(231) && !started {
                     started = true;
-                    let app = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.parent()?.join("vault-desktop.exe")));
-                    if let Some(a) = app.filter(|a| a.is_file()) { let _ = Command::new(a).spawn(); }
+                    let app = std::env::current_exe().ok().and_then(|p| {
+                        let beside = p.parent()?.parent()?.join("vault-desktop.exe");
+                        // the app keeps a copy of us elsewhere, with its own place written down
+                        if beside.is_file() { Some(beside) } else { std::fs::read_to_string(p.with_file_name("app.txt")).ok().map(Into::into) }
+                    });
+                    if let Some(a) = app.filter(|a: &std::path::PathBuf| a.is_file()) { let _ = Command::new(a).spawn(); }
                 }
                 if Instant::now() > end || (cfg!(debug_assertions) && e.raw_os_error() != Some(231)) { return Err("Vault Desktop isn't running, or agent access is turned off in its settings.".into()) }
                 thread::sleep(Duration::from_millis(150));

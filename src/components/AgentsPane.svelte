@@ -13,6 +13,7 @@
   const since = (at: number) => { const t = ago(at * 1000); return t === 'now' ? 'just now' : `${t} ago` }
   const outcome = (e: AgentEvent) => ({ allowed: 'You allowed it', rule: 'Already allowed', declined: 'Not allowed' })[e.how]
   const add = $derived(g ? `claude mcp add --scope user vault -- "${g.program}" mcp` : '')
+  const drop = 'claude mcp remove --scope user vault'
   const setup = $derived(g ? `& "${g.program}" fnox-setup` : '')
   const copy = (s: string) => { void navigator.clipboard.writeText(s); store.say('Command copied') }
 </script>
@@ -28,6 +29,8 @@
         {#if g.places.length}<p class="mut">Your other computers get this list through Bitwarden. Approvals and turning this on stay on each computer.</p>{/if}
       </section>
       <section><h3>Connect Claude Code</h3>
+        {#if g.moved}<div class="note"><p><b>Something still uses the helper in the app's folder.</b> That works, but Scoop can't update the app while it runs. If it's Claude Code, remove the old connection first, then add it again with the command below. If it's a browser, restart the browser.</p>
+          <div class="cmd"><code>{drop}</code><button class="btn" onclick={() => copy(drop)}>Copy</button></div></div>{/if}
         <p>Run this once in a terminal, then restart Claude Code.</p>
         <div class="cmd"><code>{add}</code><button class="btn" onclick={() => copy(add)}>Copy</button></div>
         <p class="mut">To set up another MCP server that needs a key, right-click its item and choose <b>Use as an MCP key</b>.</p>
@@ -51,6 +54,6 @@
   section { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 16px; } h3 { font-size: 15px; }
   ul { list-style: none; padding: 0; margin: 0; } li { display: flex; align-items: center; gap: 12px; min-height: 48px; } li + li { border-top: 1px solid var(--line); } .tx { display: grid; min-width: 0; flex: 1; } li .btn { flex: none; }
   .cmd { display: flex; gap: 10px; align-items: center; background: var(--bar); border: 1px solid var(--line); border-radius: 6px; padding: 8px 8px 8px 12px; } code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; }
-  .in { flex: none; }
+  .in { flex: none; } .note { display: grid; gap: 8px; }
   .log { max-height: 260px; overflow: auto; } .when { display: grid; justify-items: end; flex: none; font-size: 13px; padding-right: 6px; }
 </style>

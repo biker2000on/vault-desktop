@@ -6,7 +6,7 @@ const { chromium } = require(process.argv[2] || 'playwright')
 const { spawn, spawnSync } = require('child_process'), http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto')
 const make = require('../../rbw-windows/tests/server.cjs'), A = make(4, true, 'sam@example.com')
 const srv = http.createServer((q, r) => { q.url = q.url.replace(/^\/[^/]+/, ''); A.srv.emit('request', q, r) })
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-desktop-ag-')), out = '.impeccable/review/agents-', prefix = `vdag${process.pid}-`, rbw = path.resolve('src-tauri/target/debug/rbw/rbw.exe'), exe = path.resolve('agent-cli/target/debug/vault-agent.exe')
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-desktop-ag-')), out = '.impeccable/review/agents-', prefix = `vdag${process.pid}-`, rbw = path.resolve('src-tauri/target/debug/rbw/rbw.exe'), built = path.resolve('agent-cli/target/debug/vault-agent.exe'), exe = path.join(dir, 'data', 'agent', 'vault-agent.exe')
 const profiles = () => fs.readdirSync(process.env.LOCALAPPDATA).filter((d) => d.startsWith('rbw-' + prefix)), hello = path.join(dir, 'hello')
 const IMPORTED = ['shop-Zq81-key', 'db#pass-77', 'pem-first-line', 'mcp-token-5521']
 const KEY = 'old-pass', PW = 'pw-1-é', SECRETS = [...IMPORTED, KEY, PW, 'pin-secret', 'JBSWY3DPEHPK3PXP', Buffer.from(KEY).toString('base64')]
@@ -40,12 +40,14 @@ const got = [], web = http.createServer((q, r) => { let b = ''; q.on('data', (d)
 let app, fail = 0
 const said = [], kids = []
 /** Runs vault-agent the way an agent would. */
-const cli = (args, input, opt = {}) => { const p = spawn(exe, args, { cwd: opt.cwd || dir }); kids.push(p); const x = { p, out: '', err: '' }; p.stdout.on('data', (d) => { x.out += d; said.push(String(d)) }); p.stderr.on('data', (d) => { x.err += d; said.push(String(d)) }); if (input !== undefined) p.stdin.end(input); x.done = new Promise((ok) => p.on('close', (c) => { x.code = c; ok(x) })); return x }
+const cli = (args, input, opt = {}) => { const p = spawn(opt.exe || exe, args, { cwd: opt.cwd || dir }); kids.push(p); const x = { p, out: '', err: '' }; p.stdout.on('data', (d) => { x.out += d; said.push(String(d)) }); p.stderr.on('data', (d) => { x.err += d; said.push(String(d)) }); if (input !== undefined) p.stdin.end(input); x.done = new Promise((ok) => p.on('close', (c) => { x.code = c; ok(x) })); return x }
 web.listen(0, '127.0.0.1', () => srv.listen(0, '127.0.0.1', async () => {
   const W = `http://127.0.0.1:${web.address().port}`
   try {
     fs.writeFileSync(hello, 'yes')
     const i1 = A.ciphers.find((x) => A.open(x).name === 'Item 1'); i1.login.uris = [{ uri: A.seal(i1, W + '/login'), match: null }]; i1.login.totp = A.seal(i1, 'JBSWY3DPEHPK3PXP')
+    // an earlier version of the helper, already in use when the app starts
+    fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, Buffer.concat([fs.readFileSync(built), Buffer.from('old')])); const early = cli(['mcp'])
     app = spawn('src-tauri/target/debug/vault-desktop.exe', { env: { ...process.env, VAULT_DESKTOP_DIR: path.join(dir, 'data'), WEBVIEW2_USER_DATA_FOLDER: path.join(dir, 'web'), VAULT_DESKTOP_RBW_PREFIX: prefix, VAULT_DESKTOP_RBW_SERVER: `http://127.0.0.1:${srv.address().port}/{email}`, VAULT_DESKTOP_HELLO: hello, VAULT_DESKTOP_HEADLESS: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9341' } })
     let p
     for (let n = 0; n < 24 && !p; n++) { await new Promise((r) => setTimeout(r, 400)); try { const b = await chromium.connectOverCDP('http://127.0.0.1:9341'); const q = b.contexts()[0].pages()[0]; q.setDefaultTimeout(5000); await q.locator('h1').waitFor(); p = q } catch {} }
@@ -133,6 +135,11 @@ web.listen(0, '127.0.0.1', () => srv.listen(0, '127.0.0.1', async () => {
     await t('a rule written into the file by hand does not count', async () => {
       const f = path.join(dir, 'data', 'agents.json'), s = JSON.parse(fs.readFileSync(f)); eq(s.rules.length, 2); eq(SECRETS.some((x) => JSON.stringify(s).includes(x)), false); await sheet(); await btn('Ask again').first().click(); await until(async () => (await btn('Ask again').count()) === 1, 'one rule left'); await p.keyboard.press('Escape'); eq(JSON.parse(fs.readFileSync(f)).rules.length, 1)
       const r = cli(['run', '--env', 'TOKEN=' + key, '--', 'node', 'leak.js'], ''); await btn('Allow').waitFor(); await btn('Deny').click(); await r.done; await none() })
+    await t('the helper is replaced while it runs, and the old one still works', async () => {
+      eq(fs.readFileSync(exe).equals(fs.readFileSync(built)), true); eq(early.p.exitCode, null); eq(fs.readdirSync(path.dirname(exe)).sort(), ['app.txt', 'provider.lua', 'vault-agent.exe', 'vault-agent.old-0.exe'].filter((f) => f !== 'provider.lua' || fs.existsSync(path.join(path.dirname(built), f))))
+      early.p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find_secrets', arguments: {} } }) + '\n'); await until(() => early.out.includes('\n'), 'an answer'); const m = JSON.parse(early.out); if (m.result.isError || !/Item/.test(m.result.content[0].text)) throw new Error(early.out) })
+    await t('a setup from before still works, and the settings say what to do', async () => {
+      await sheet(); eq(await p.getByText('Something still uses the helper').count(), 0); eq((await cli(['find'], undefined, { exe: built }).done).code, 0); await has('Something still uses the helper'); await p.screenshot({ path: out + 'moved.png' }); eq((await p.locator('dialog code').allTextContents()).some((x) => x.includes(exe)), true); await p.keyboard.press('Escape') })
     await t('single items can be shared without leaving their folder', async () => {
       const list = async () => (await find()).items.map((i) => i.name), menu = async (n, m) => { await row(n).click({ button: 'right' }); await p.getByRole('menuitem', { name: m }).click() }
       const was = await list(); eq(was.includes('Item 0'), false); await p.getByText('All vaults', { exact: true }).first().click(); await menu('Item 0', 'Let agents use this'); await has('Agents can ask to use Item 0'); eq((await list()).sort(), [...was, 'Item 0'].sort())

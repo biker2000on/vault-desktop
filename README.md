@@ -13,7 +13,7 @@ scoop bucket add biker2000on https://github.com/biker2000on/scoop-bucket
 scoop install biker2000on/vault-desktop
 ```
 
-- Update with `scoop update vault-desktop`. Quit the app from its tray icon first, and close programs that use `vault-agent.exe`, such as Claude Code: Scoop can't replace files in use.
+- Update with `scoop update vault-desktop` after quitting the app from its tray icon. Claude Code and browsers can stay open: they use a copy of `vault-agent.exe` in the app's data folder (`src-tauri/src/agents/home.rs`), which the app replaces when it starts. Setups made before 0.3.3 point into the app's folder and block updates until they are added again; Settings, Agent access says so and shows the commands.
 - Vault data and settings are in `%APPDATA%` and `%LOCALAPPDATA%`, so updates keep them.
 - Answering Windows passkey prompts needs developer mode in Windows Settings. Turn that feature off in the app before uninstalling.
 - The read-only `bw` engine is optional and needs `scoop install bitwarden-cli`.

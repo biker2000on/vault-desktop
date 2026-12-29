@@ -28,7 +28,7 @@ export interface AgentPrompt { id: string; stage: 'unlock' | 'allow'; who: strin
 export interface AgentEvent { at: number; who: string; kind: AgentUse; target: string; keys: AgentKey[]; how: 'allowed' | 'rule' | 'declined' }
 /** What agents may use: a place with all that's in it, or one item. */
 export interface AgentSide { acc: string; kind: 'folder' | 'col' | 'item'; place: string }
-export interface AgentState { on: boolean; places: AgentSide[]; unsaved: Record<string, string>; program: string; log: AgentEvent[]; rules: { id: string; kind: AgentUse; target: string; keys: AgentKey[]; at: number }[]; live: { id: string; kind: AgentUse; who: string; target: string; keys: AgentKey[]; at: number }[] }
+export interface AgentState { on: boolean; places: AgentSide[]; unsaved: Record<string, string>; program: string; moved: boolean; log: AgentEvent[]; rules: { id: string; kind: AgentUse; target: string; keys: AgentKey[]; at: number }[]; live: { id: string; kind: AgentUse; who: string; target: string; keys: AgentKey[]; at: number }[] }
 export interface Pair { id: string; sides: [PairSide, PairSide]; items: number; last: number; problem: string | null; waiting: number }
 type Two = [number, number]
 /** In every pair of numbers, the first is what arrives in the first side. */

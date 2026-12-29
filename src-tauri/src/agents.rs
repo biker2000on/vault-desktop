@@ -30,6 +30,7 @@ use windows::{
 
 pub mod browser;
 mod fnox;
+mod home;
 mod keys;
 pub mod net;
 mod run;
@@ -148,7 +149,12 @@ struct Event {
 type Show = Box<dyn Fn(Option<&Prompt>, bool) + Send + Sync>;
 pub struct Agents {
     dir: PathBuf,
+    /// The copy that agents and browsers are pointed at.
     helper: PathBuf,
+    /// The one that came with the app. Setups from before there was a copy still use it.
+    beside: PathBuf,
+    /// One of those showed up.
+    moved: std::sync::atomic::AtomicBool,
     saved: Mutex<Saved>,
     brief: Mutex<Vec<Brief>>,
     now: Mutex<Now>,
@@ -420,10 +426,11 @@ impl Call<'_> {
 impl Agents {
     pub fn new(dir: &Path) -> Self {
         let beside = std::env::current_exe().unwrap_or_default().with_file_name("agent");
-        let helper = if cfg!(debug_assertions) { Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-cli/target/debug") } else { beside }.join("vault-agent.exe");
+        let beside = if cfg!(debug_assertions) { Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-cli/target/debug") } else { beside }.join(home::PROGRAM);
+        let helper = home::settle(&beside, &dir.join("agent"), &std::env::current_exe().unwrap_or_default()).unwrap_or_else(|_| beside.clone());
         let read = |f: &str| fs::read(dir.join(f)).unwrap_or_default();
         Self {
-            dir: dir.into(), helper, saved: Mutex::new(serde_json::from_slice(&read("agents.json")).unwrap_or_default()), log: Mutex::new(serde_json::from_slice(&read("agents-log.json")).unwrap_or_default()),
+            dir: dir.into(), helper, beside, moved: Default::default(), saved: Mutex::new(serde_json::from_slice(&read("agents.json")).unwrap_or_default()), log: Mutex::new(serde_json::from_slice(&read("agents-log.json")).unwrap_or_default()),
             brief: Mutex::default(), now: Mutex::default(), changed: Condvar::new(), one: Mutex::default(), live: Mutex::default(), tickets: Mutex::default(), given: Mutex::default(), show: Mutex::default(), up: Mutex::default(), hwnd: Mutex::default(), listening: Mutex::default(), opened: Mutex::default(), unsaved: Mutex::default(), skip: Mutex::default(),
         }
     }
@@ -460,7 +467,7 @@ impl Agents {
         let mut live: Vec<Value> = self.live.lock().unwrap().iter().map(|(id, l)| json!({ "id": id, "kind": l.kind, "who": l.who, "target": l.target, "keys": l.keys, "at": l.at })).collect();
         live.sort_by_key(|l| l["at"].as_u64());
         let log: Vec<Event> = self.log.lock().unwrap().iter().rev().take(60).cloned().collect();
-        json!({ "on": s.on, "places": s.places, "rules": rules, "live": live, "log": log, "program": self.helper, "unsaved": *self.unsaved.lock().unwrap() })
+        json!({ "on": s.on, "places": s.places, "rules": rules, "live": live, "log": log, "program": self.helper, "moved": self.moved.load(std::sync::atomic::Ordering::Relaxed), "unsaved": *self.unsaved.lock().unwrap() })
     }
     pub fn set(&self, core: &Arc<Core>, on: bool) -> Result<()> {
         if on && !self.helper.is_file() { return Err("The agent folder is missing beside the app.".into()) }
@@ -582,7 +589,10 @@ fn listen(core: Arc<Core>) {
             }
             let core = core.clone();
             thread::spawn(move || {
-                if is_helper(&f, &core.agents.helper) {
+                let g = &core.agents;
+                let old = g.beside != g.helper && is_helper(&f, &g.beside);
+                if old { g.moved.store(true, std::sync::atomic::Ordering::Relaxed) }
+                if old || home::ours(&g.helper).iter().any(|p| is_helper(&f, p)) {
                     handle(&core, &f);
                     unsafe { let _ = FlushFileBuffers(HANDLE(f.as_raw_handle())); }
                 }

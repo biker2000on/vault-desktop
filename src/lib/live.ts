@@ -16,7 +16,7 @@ export type Reply = { state: 'open'; vault: Vault } | Exclude<RawReply, { state:
 export interface EngineInfo { name: Engine; caps: { collections: boolean; write: boolean }; version: string | null; problem: string | null }
 /** `old`: set up by an earlier version. */
 export type TyperState = 'on' | 'old' | 'off'
-export type PasskeyState = 'unsupported' | 'off' | 'waiting' | 'on'
+export type PasskeyState = 'unsupported' | 'off' | 'moved' | 'waiting' | 'on'
 /** A Windows passkey request that needs a person: to unlock a vault, choose a passkey, or choose where a new one goes. */
 export interface PasskeyPrompt { id: string; stage: 'unlock' | 'pick' | 'save'; rp: string; user: string; accounts: string[]; options: { acc: string; item: string; user: string }[] }
 /** One end of a synced pair. The id is the vault's own, without the account in front. */

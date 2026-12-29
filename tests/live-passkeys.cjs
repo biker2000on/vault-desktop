@@ -28,7 +28,8 @@ const shut = async () => { if (app && app.exitCode === null && !app.killed) { co
 const ps = (c) => execFileSync('powershell', ['-NoProfile', '-Command', c], { encoding: 'utf8' }).trim(), packages = () => ps('(Get-AppxPackage VaultDesktop.Passkeys.Dev).PackageFullName')
 srv.listen(0, '127.0.0.1', async () => {
   try {
-    const open = async () => { app = spawn('src-tauri/target/debug/vault-desktop.exe', { env: { ...process.env, VAULT_DESKTOP_DIR: path.join(dir, 'data'), WEBVIEW2_USER_DATA_FOLDER: path.join(dir, 'web'), VAULT_DESKTOP_RBW_PREFIX: prefix, VAULT_DESKTOP_RBW_SERVER: `http://127.0.0.1:${srv.address().port}/{email}`, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9342' } })
+    fs.symlinkSync(H, path.join(dir, 'current'), 'junction') // the way Scoop leads to the newest version
+    const open = async () => { app = spawn('src-tauri/target/debug/vault-desktop.exe', { env: { ...process.env, VAULT_DESKTOP_DIR: path.join(dir, 'data'), VAULT_DESKTOP_PASSKEYS_FROM: path.join(dir, 'current'), WEBVIEW2_USER_DATA_FOLDER: path.join(dir, 'web'), VAULT_DESKTOP_RBW_PREFIX: prefix, VAULT_DESKTOP_RBW_SERVER: `http://127.0.0.1:${srv.address().port}/{email}`, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9342' } })
     let p
     for (let n = 0; n < 24 && !p; n++) { await new Promise((r) => setTimeout(r, 400)); try { const b = await chromium.connectOverCDP('http://127.0.0.1:9342'); const q = b.contexts()[0].pages()[0]; q.setDefaultTimeout(5000); await q.locator('h1').waitFor(); p = q } catch {} }
     if (!p) throw new Error('the app did not open'); return p }
@@ -42,6 +43,11 @@ srv.listen(0, '127.0.0.1', async () => {
     await t('off until it is turned on', async () => { await settings(); await btn('Turn on').waitFor(); eq((await windows('get', getReq('site1.example'))).at, 'start') })
     await t('turning it on registers with Windows, then points at the last switch', async () => { const s = Date.now(); await btn('Turn on').click(); await btn('Turn off').waitFor({ timeout: 20000 }); await has('One switch left.'); await p.screenshot({ path: out + 'settings.png' }); await p.keyboard.press('Escape'); return `${Date.now() - s} ms` })
     if (fail) throw new Error('nothing else can work without that')
+    await t('Windows starts the copy in the data folder, not the one behind the link', async () => { eq(fs.realpathSync.native(ps('(Get-AppxPackage VaultDesktop.Passkeys.Dev).InstallLocation')), fs.realpathSync.native(path.join(dir, 'data', 'passkeys'))) })
+    await t('another copy registered with Windows: says so, and fixes it', async () => {
+      ps(`Get-AppxPackage VaultDesktop.Passkeys.Dev | Remove-AppxPackage; Add-AppxPackage -Register '${path.join(H, 'AppxManifest.xml')}' -ExternalLocation '${H}'`)
+      const x = await windows('get', getReq('site1.example')); if (x.code === '00000000') throw new Error('accepted'); await has(/through another copy/)
+      await settings(); await has(/don't work right now/); await p.screenshot({ path: out + 'moved.png' }); await btn('Use this copy').click(); await p.getByText('One switch left.').waitFor({ timeout: 20000 }); await p.keyboard.press('Escape'); await p.locator('dialog').waitFor({ state: 'detached' }) })
     await t('says whether a vault is open', async () => { eq((await windows('status')).lock, 1) })
     await t('refuses requests that Windows did not sign', async () => { const x = await windows('get', getReq('site1.example'), undefined, true); if (x.code === '00000000') throw new Error('accepted'); return x.code })
     await t('new passkey: offers the matching login, and the website gets its public key', async () => {

@@ -32,7 +32,7 @@ use windows::{
 pub mod browser;
 pub mod common;
 mod fnox;
-mod home;
+pub mod home;
 mod keys;
 pub mod link;
 pub mod net;
@@ -424,7 +424,7 @@ impl Agents {
     pub fn new(dir: &Path) -> Self {
         let beside = std::env::current_exe().unwrap_or_default().with_file_name("agent");
         let beside = if cfg!(debug_assertions) { Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-cli/target/debug") } else { beside }.join(home::PROGRAM);
-        let helper = home::settle(&beside, &dir.join("agent"), &std::env::current_exe().unwrap_or_default()).unwrap_or_else(|_| beside.clone());
+        let helper = home::settle(&beside, home::REST, &dir.join("agent"), &std::env::current_exe().unwrap_or_default()).unwrap_or_else(|_| beside.clone());
         let read = |f: &str| fs::read(dir.join(f)).unwrap_or_default();
         Self {
             dir: dir.into(), helper, beside, moved: Default::default(), saved: Mutex::new(serde_json::from_slice(&read("agents.json")).unwrap_or_default()), log: Mutex::new(serde_json::from_slice(&read("agents-log.json")).unwrap_or_default()),

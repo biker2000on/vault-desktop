@@ -119,9 +119,8 @@ fn connect() -> Option<File> {
 }
 /// Opens the app, outside this package so that Windows leaves it alone.
 unsafe fn start_app() -> Option<()> {
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    // test builds must not open the real app and its accounts
-    let exe = if cfg!(debug_assertions) { dir.join("examples").join("probe.exe") } else { dir.parent()?.join("vault-desktop.exe") };
+    // the app writes down where it is whenever it starts
+    let exe = std::path::PathBuf::from(std::fs::read_to_string(std::env::current_exe().ok()?.with_file_name("app.txt")).ok()?);
     if !exe.is_file() {
         return None;
     }

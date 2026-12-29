@@ -6,10 +6,11 @@
   async function set(on: boolean) { busy = true; error = ''; try { now = await live.passkeysSet(on) } catch (e) { error = String(e) } finally { busy = false } }
 </script>
 <div class="set"><span>Answer Windows passkey prompts</span>
-  {#if now === 'on' || now === 'waiting'}<button class="btn" disabled={busy} onclick={() => set(false)}>{busy ? 'Turning off…' : 'Turn off'}</button>
+  {#if now === 'on' || now === 'waiting' || now === 'moved'}<button class="btn" disabled={busy} onclick={() => set(false)}>{busy ? 'Turning off…' : 'Turn off'}</button>
   {:else if now !== 'unsupported'}<button class="btn" disabled={busy || (!now && !error)} onclick={() => set(true)}>{busy ? 'Turning on…' : 'Turn on'}</button>{/if}
 </div>
 {#if now === 'waiting'}<div class="note"><p><b>One switch left.</b> In Windows Settings, turn on Vault Desktop under Passkeys, Advanced options.</p><button class="btn primary" onclick={() => live.passkeysSettings()}>Open Windows Settings</button></div>
+{:else if now === 'moved'}<div class="note"><p><b>Passkeys don't work right now.</b> Windows still sends requests to another copy of Vault Desktop. After this, turn Vault Desktop on in Windows Settings again.</p><button class="btn primary" disabled={busy} onclick={() => set(true)}>Use this copy</button></div>
 {:else if now === 'on'}<p class="mut">On. Vault Desktop is offered when an app or website asks for a passkey.</p>
 {:else if now === 'unsupported'}<p class="mut">This version of Windows can't use other apps for passkeys. It needs Windows 11 24H2 or later, fully updated.</p>{/if}
 {#if now && now !== 'unsupported'}<p class="mut">While this is on, Windows keeps a list of your passkeys' websites, usernames, entry names and vault names, even when your vaults are locked. The keys stay in your vault.</p>{/if}

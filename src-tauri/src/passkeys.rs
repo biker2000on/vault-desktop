@@ -2,7 +2,7 @@
 //!
 //! Windows talks to the helper (../passkey-helper), and the helper talks to us over a pipe. We find the passkey, ask
 //! the window when a person has to unlock or choose, and sign. A private key is fetched for one signature and wiped.
-use crate::{engine::{Result, Secret}, vault::Passkey, Core};
+use crate::{agents::home, engine::{Result, Secret}, vault::Passkey, Core};
 use base64::{engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64}, Engine as _};
 use p256::{ecdsa::{signature::Signer, Signature, SigningKey}, pkcs8::{DecodePrivateKey, EncodePrivateKey}};
 use serde::{Deserialize, Serialize};
@@ -154,10 +154,16 @@ impl Passkeys {
     pub fn new(dir: &Path) -> Self {
         let beside = std::env::current_exe().unwrap_or_default().with_file_name("passkeys");
         let dir_of_helper = if cfg!(debug_assertions) { Path::new(env!("CARGO_MANIFEST_DIR")).join("../passkey-helper/target/debug") } else { beside };
+        #[cfg(debug_assertions)]
+        let dir_of_helper = std::env::var_os("VAULT_DESKTOP_PASSKEYS_FROM").map_or(dir_of_helper, PathBuf::from);
+        let from = dir_of_helper.join("vault-passkeys.exe");
+        // test builds must not open the real app and its accounts
+        let app = if cfg!(debug_assertions) { dir_of_helper.join("examples").join("probe.exe") } else { std::env::current_exe().unwrap_or_default() };
+        let helper = home::settle(&from, &["AppxManifest.xml", "logo.png"], &dir.join("passkeys"), &app).unwrap_or(from);
         let file = dir.join("passkeys.json");
         let saved = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self {
-            helper: dir_of_helper.join("vault-passkeys.exe"), file, saved: Mutex::new(saved), now: Mutex::default(), changed: Condvar::new(), one: Mutex::new(()),
+            helper, file, saved: Mutex::new(saved), now: Mutex::default(), changed: Condvar::new(), one: Mutex::new(()),
             told: Mutex::default(), show: Mutex::default(), hwnd: Mutex::default(), listening: Mutex::default(),
         }
     }
@@ -183,10 +189,13 @@ impl Passkeys {
         let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
         if o.status.success() { Ok(text(&o.stdout)) } else { Err(text(&o.stderr)) }
     }
-    /// `unsupported`, `off`, `waiting` for the switch in Windows Settings, or `on`.
+    /// `unsupported`, `off`, `moved` when Windows still starts the helper of another copy of the app, `waiting` for the
+    /// switch in Windows Settings, or `on`.
     pub fn state(&self) -> Result<String> {
         let s = self.run("state", "")?;
-        Ok(if s != "unsupported" && !self.saved.lock().unwrap().on { "off".into() } else { s })
+        let real = |p: &Path| fs::canonicalize(p).ok();
+        let elsewhere = || crate::package::place().is_some_and(|p| real(&p) != self.helper.parent().and_then(real));
+        Ok(if s == "unsupported" { s } else if !self.saved.lock().unwrap().on { "off".into() } else if elsewhere() { "moved".into() } else { s })
     }
     pub fn set(&self, core: &Arc<Core>, on: bool) -> Result<String> {
         if on {
@@ -485,7 +494,13 @@ fn listen(core: Arc<Core>) {
             }
             let core = core.clone();
             thread::spawn(move || {
-                if core.passkeys.saved.lock().unwrap().on && is_helper(&f, &core.passkeys.helper) {
+                if !core.passkeys.saved.lock().unwrap().on { return }
+                if !home::ours(&core.passkeys.helper).iter().any(|p| is_helper(&f, p)) {
+                    // refused, but not in silence: the website only says that it didn't work
+                    if core.passkeys.state().is_ok_and(|s| s == "moved") {
+                        core.passkey_news("Windows sent a passkey request through another copy of Vault Desktop. Fix it under Settings, Windows passkeys");
+                    }
+                } else {
                     handle(&core, &f);
                     // waits until the reply has been read, because closing the pipe would throw it away
                     unsafe { let _ = windows::Win32::Storage::FileSystem::FlushFileBuffers(HANDLE(f.as_raw_handle())); }

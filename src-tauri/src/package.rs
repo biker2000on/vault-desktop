@@ -38,6 +38,13 @@ pub fn add(dir: &Path) -> Result<()> {
     }
     Err(format!("Windows did not register the helper: {} ({:#010X})", r.ErrorText().unwrap_or_default().to_string().trim(), code.0))
 }
+/// The folder Windows starts the helper from, if it is registered.
+pub fn place() -> Option<std::path::PathBuf> {
+    let all = manager().ok()?.FindPackagesByUserSecurityIdNamePublisher(&HSTRING::new(), &HSTRING::from(ids::PACKAGE), &HSTRING::from(ids::PUBLISHER)).ok()?;
+    let p = all.into_iter().next()?;
+    let path = p.EffectiveExternalPath().ok().filter(|p| !p.is_empty()).or_else(|| p.InstalledPath().ok())?;
+    Some(path.to_string().into())
+}
 pub fn remove() -> Result<()> {
     let m = manager()?;
     // an empty user means the current one, which needs no admin rights

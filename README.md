@@ -247,10 +247,10 @@ Off by default. It adds one entry to the current user's `Run` key and starts in 
 Settings, "Answer Windows passkey prompts" makes the app a passkey provider in Windows 11.
 
 - Windows only accepts a provider with a package identity, and it closes a running app that has one when a request comes in. So the identity belongs to `vault-passkeys.exe`, and the app stays a normal program. The helper starts the app through Explorer when it is closed, because its own children would share its package.
-- The package is unsigned, so Windows must be in developer mode. Registering needs no admin rights. It points at the folder the app is in: after moving the app, turn the option off and on.
+- The package is unsigned, so Windows must be in developer mode. Registering needs no admin rights. It points at a copy of the helper in the app's data folder, which each new version updates, because Windows refuses to follow Scoop's `current` link. If Windows still uses the helper of another copy of the app, Settings says so and can fix it.
 - The helper checks Windows' signature on each request and on the Windows Hello answer. It never gets a private key. The app fetches a key from rbw for one signature and wipes it.
 - A login's details list its passkeys, and each can be deleted there. That can't be undone, and the website is not told.
-- Helper and app talk over a named pipe. The app only answers the helper it was shipped with.
+- Helper and app talk over a named pipe. The app only answers its own copy of the helper.
 - While the option is on, Windows keeps the websites, usernames, entry names and vault names of the passkeys, so that two with one username can be told apart. `passkeys.json` holds only which account has which passkey id, so a prompt can ask for the right locked vault.
 - Not supported: vaults opened with `bw`, items that ask for the master password again or hide their password, keys other than ES256, and the PRF extension.
 - Test builds use another package name and accept unsigned requests from the test client. Release builds have that code compiled out.

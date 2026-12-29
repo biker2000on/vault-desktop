@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ago, store } from '../lib/store.svelte'
   import { live, type AgentEvent, type AgentKey } from '../lib/live'
-  import Modal from './Modal.svelte'
+  import Pane from './Pane.svelte'
   const g = $derived(store.agents)
   let busy = $state(false), error = $state('')
   $effect(() => { void store.loadAgents(); const t = setInterval(() => void store.loadAgents(), 2000); return () => clearInterval(t) })
@@ -16,7 +16,7 @@
   const setup = $derived(g ? `& "${g.program}" fnox-setup` : '')
   const copy = (s: string) => { void navigator.clipboard.writeText(s); store.say('Command copied') }
 </script>
-<Modal title="Agent access" onclose={() => (store.dialog = null)} width={640}>
+<Pane title="Agent access">
   {#if g}
     <div class="top"><p>Agents such as Claude can use keys and logins you share, without ever seeing them. You approve each new use.</p><button class="btn" class:primary={!g.on} disabled={busy} onclick={() => act(() => live.agentsSet(!g.on))}>{g.on ? 'Turn off' : 'Turn on'}</button></div>
     {#if error}<p class="err" role="alert">{error}</p>{/if}
@@ -45,7 +45,7 @@
         <ul class="log">{#each g.log as e}<li><span class="tx"><span class="cut">{items(e.keys) || 'Nothing'}</span><span class="mut cut" title={e.target}>{verb[e.kind]} {first(e.target)}, by {e.who}</span></span><span class="when"><span class:err={e.how === 'declined'}>{outcome(e)}</span><span class="mut">{since(e.at)}</span></span></li>{/each}</ul></section>{/if}
     {/if}
   {/if}
-</Modal>
+</Pane>
 <style>
   p { max-width: 65ch; } .top { display: flex; gap: 24px; align-items: flex-start; justify-content: space-between; } .top .btn { flex: none; }
   section { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 16px; } h3 { font-size: 15px; }

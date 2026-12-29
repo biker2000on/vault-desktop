@@ -2,7 +2,9 @@
   import { store, ago, s } from '../lib/store.svelte'
   import { live, type Twins } from '../lib/live'
   import Modal from './Modal.svelte'
+  import Pane from './Pane.svelte'
   let { acc, items }: { acc?: string; items?: string[] } = $props()
+  const Frame = $derived(items ? Modal : Pane)
   let groups = $state<Twins[] | null>(null), error = $state(''), keep = $state<Record<string, string>>({}), bad = $state<Record<string, string>>({}), busy = $state('')
   const id = (g: Twins) => `${g.acc}:${[...g.items].sort().join()}`
   const look = async () => { try { groups = acc && items ? [await live.dupesPicked(acc, items)] : await live.dupes() } catch (e) { error = String(e) } }
@@ -14,7 +16,7 @@
   const easy = $derived((groups ?? []).filter((g) => g.same && !g.clash && store.canWrite(g.acc) && !keep[id(g)]))
   async function all() { busy = 'all'; let n = 0; for (const g of easy) if (await merge(g)) n++; await look(); busy = ''; store.say(`${s(n, 'group')} merged. The extra copies are in the trash.`) }
 </script>
-<Modal title={items ? `Merge ${s(items.length, 'login')}` : 'Duplicate logins'} onclose={() => (store.dialog = null)} width={680}>
+<Frame title={items ? `Merge ${s(items.length, 'login')}` : 'Duplicate logins'} onclose={() => (store.dialog = null)} width={680}>
   {#if error}<p class="err" role="alert">{error}</p>
   {:else if !groups}<p aria-live="polite">Looking…</p>
   {:else if !groups.length}<p>No login is saved twice in your unlocked vaults.{store.lockedAccounts.length ? ' Locked vaults weren\'t checked.' : ''}</p>
@@ -27,8 +29,8 @@
         {#if !store.canWrite(g.acc)}<p class="mut">This vault is read-only through bw.</p>{:else}<button class="btn" class:primary={!!items} disabled={!!g.clash && kept(g) === g.items[0]} onclick={() => one(g)}>{busy === id(g) ? 'Merging…' : 'Merge'}</button>{/if}
       </fieldset>{/each}
   {/if}
-  {#snippet footer()}{#if easy.length > 1}<button class="btn" disabled={!!busy} onclick={all}>{busy === 'all' ? 'Merging…' : `Merge ${easy.length} with the same password`}</button>{/if}<button class="btn" class:primary={!items} onclick={() => (store.dialog = null)}>{items ? 'Cancel' : 'Done'}</button>{/snippet}
-</Modal>
+  {#snippet footer()}{#if easy.length > 1}<button class="btn" disabled={!!busy} onclick={all}>{busy === 'all' ? 'Merging…' : `Merge ${easy.length} with the same password`}</button>{/if}{#if items}<button class="btn" onclick={() => (store.dialog = null)}>Cancel</button>{/if}{/snippet}
+</Frame>
 <style>
   p { max-width: 65ch; } fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px 10px; margin: 0; display: grid; gap: 4px; min-width: 0; } legend { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-weight: 650; } legend .mut { font-weight: 400; }
   label { display: flex; align-items: center; gap: 11px; padding: 7px 10px; border-radius: 5px; } label:hover { background: var(--row-hover); } label.on { background: var(--row); } .tx { display: grid; flex: 1; min-width: 0; } input[type=radio] { width: 15px; height: 15px; accent-color: var(--act); flex: none; } .btn { justify-self: start; margin: 4px 0 0 6px; } fieldset p { padding: 2px 6px; }

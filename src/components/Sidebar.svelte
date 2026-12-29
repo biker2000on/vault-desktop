@@ -80,7 +80,7 @@
       ...(r.kind === 'place' ? [
         { label: 'Rename', keys: 'F2', run: () => (store.edit = { mode: 'rename' as const, place: r.place, owner: r.owner, path: r.path }), disabled: !alter },
         { label: `Move to another ${word}`, run: () => (store.dialog = { kind: 'movePlace' as const, place: r.place, owner: r.owner, path: r.path }), disabled: !alter },
-        ...(!store.real ? [] : [paired(r) ? { label: 'Folder sync', run: () => (store.dialog = { kind: 'pairs' as const }) } : { label: 'Sync with another vault', run: () => store.askPair(r.place, r.owner, r.path), disabled: r.readOnly || !store.canWrite(store.accOf(r.place, r.owner).id) }]),
+        ...(!store.real ? [] : [paired(r) ? { label: 'Folder sync', run: () => (store.dialog = { kind: 'settings' as const, at: 'pairs' }) } : { label: 'Sync with another vault', run: () => store.askPair(r.place, r.owner, r.path), disabled: r.readOnly || !store.canWrite(store.accOf(r.place, r.owner).id) }]),
         ...(!store.real ? [] : [store.agentsHave(r.place, r.owner, r.path) ? { label: 'Stop sharing with agents', run: () => store.shareWithAgents(r.place, r.owner, r.path, false) } : { label: 'Let agents use this', run: () => store.shareWithAgents(r.place, r.owner, r.path, true) }]),
         { label: 'Copy path', run: () => { navigator.clipboard.writeText(r.path); store.say('Path copied') } },
         { label: 'Delete', keys: 'Del', danger: true, sep: true, run: () => (store.dialog = { kind: 'deletePlace' as const, place: r.place, owner: r.owner, path: r.path }), disabled: !alter },

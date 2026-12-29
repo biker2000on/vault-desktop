@@ -15,4 +15,4 @@
   <button class="btn" aria-label="Change the quick search shortcut" onkeydown={key} onclick={() => { asking = true; error = '' }} onblur={() => (asking = false)}>{asking ? 'Press the keys…' : store.prefs.quick ?? 'Off'}</button>
   {#if store.prefs.quick}<button class="btn" aria-label="Turn quick search off" onclick={() => set(null)}>Turn off</button>{/if}</span></div>
 {#if error}<p class="err" role="alert">{error}</p>{/if}
-<style>.set { display: flex; justify-content: space-between; align-items: center; min-height: 36px; gap: 16px; } .r { display: flex; gap: 6px; }</style>
+<style>.r { display: flex; gap: 6px; }</style>

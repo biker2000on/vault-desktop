@@ -47,6 +47,8 @@ node tests/live-passkeys.cjs <playwright path>  # Windows passkey requests, with
 node tests/native.cjs <playwright path>  # release .exe: copying and window buttons
 ```
 
+The test copies of the app open off the screen and never take the focus. `$env:VAULT_DESKTOP_SHOW = '1'` puts them back in view. Only `live-new.cjs` shows something: the quick search box and the window it types into.
+
 ## Where things are
 
 | Path | What |

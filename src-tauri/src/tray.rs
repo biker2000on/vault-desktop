@@ -15,8 +15,21 @@ static BORROWED: AtomicBool = AtomicBool::new(false);
 pub fn stay_in_tray(on: bool) {
     STAY.store(on, Relaxed);
 }
+/// Test builds run on a made-up data folder, off the screen, so they don't get in the way of whoever uses this PC.
+pub fn aside() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("VAULT_DESKTOP_DIR").is_some() && std::env::var_os("VAULT_DESKTOP_SHOW").is_none()
+}
+pub fn first(w: &WebviewWindow) -> tauri::Result<()> {
+    if aside() {
+        w.set_skip_taskbar(true)?;
+        w.set_focusable(false)?;
+        w.set_position(tauri::PhysicalPosition::new(-20000, -20000))?;
+    }
+    w.show()
+}
 fn front(w: &WebviewWindow) {
     let _ = w.show();
+    if aside() { return }
     let _ = w.unminimize();
     let _ = w.set_focus();
 }

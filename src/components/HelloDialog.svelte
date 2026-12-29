@@ -4,7 +4,7 @@
   import Modal from './Modal.svelte'
   let { acc }: { acc: string } = $props()
   let password = $state(''), busy = $state(false), error = $state('')
-  const back = () => (store.dialog = { kind: 'settings' })
+  const back = () => (store.dialog = { kind: 'settings', at: 'security' })
   // the dialog is for one vault, and still names it while it closes
   const id = untrack(() => acc), name = store.acc(id).name
   async function go(e: Event) {

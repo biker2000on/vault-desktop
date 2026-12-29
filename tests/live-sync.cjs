@@ -30,7 +30,7 @@ srv.listen(0, '127.0.0.1', async () => {
     /** A change made on a phone. */
     const phone = (s, x, pw, at) => { x.login.password = s.seal(x, pw); x.revisionDate = new Date(Date.now() + at * 1000).toISOString() }
     const pull = async () => { await btn('Sync all vaults').click() }, writes = () => [A, B].flatMap((s) => s.seen).filter((x) => /^(PUT|POST|DELETE) \/api/.test(x)).length
-    const sheet = async () => { await btn('Settings').click(); await p.locator('.set', { hasText: 'Folder sync' }).getByRole('button').click(); await p.getByRole('heading', { name: 'Folder sync' }).waitFor() }
+    const sheet = async () => { await btn('Settings').click(); await p.locator('dialog nav').getByRole('button', { name: 'Folder sync' }).click(); await p.getByRole('heading', { name: 'Folder sync' }).waitFor() }
     const sides = () => { const l = (s) => s.ciphers.filter((x) => !x.deletedDate && ['f0', 'f1'].includes(x.folderId)).map((x) => [s.open(x).name, s.open(x).login.password, where(s, x)]).sort(); return [l(A), l(B)] }
 
     await t('the preview says what will happen, and writes nothing', async () => {
@@ -61,7 +61,7 @@ srv.listen(0, '127.0.0.1', async () => {
       await vault('Kim').click(); await row('Item 0').click(); await to('Empty'); await btn('Move').click(); await until(() => live(A, 'Item 0').some((x) => x.organizationId === 'org1'), 'copied in'); eq(live(A, 'Item 0').find((x) => x.organizationId).collectionIds, ['col1']) })
     await t('locking one side pauses it', async () => { await quiet(); await new Promise((r) => setTimeout(r, 1500)); await vault('Kim').click({ button: 'right' }); await p.getByRole('menuitem', { name: 'Lock this vault' }).click(); await sheet(); eq(await p.getByText(/Paused until Kim is unlocked/).count(), 2); eq(await btn('Sync now').first().isDisabled(), true); await p.screenshot({ path: out + 'paused.png' }); await p.keyboard.press('Escape') })
     await t('the saved list holds no names and no contents', async () => { const f = fs.readFileSync(require('path').join(dir, 'data', 'folder-sync.json'), 'utf8'); for (const x of ['Item', 'Home', 'Garage', 'Streaming', 'user1', 'pw-', 'phone', 'example']) if (f.includes(x)) throw new Error(x); return f.length + ' bytes' })
-    await t('stopping keeps both folders', async () => { const n = [A.ciphers.length, B.ciphers.length]; await sheet(); await btn('Stop syncing').first().click(); await has('Stop syncing? Both folders keep their items.'); await btn('Stop syncing').first().click(); await has('Stopped syncing.'); eq(await p.locator('dialog section').count(), 1); await p.keyboard.press('Escape'); eq([A.ciphers.length, B.ciphers.length], n) })
+    await t('stopping keeps both folders', async () => { const n = [A.ciphers.length, B.ciphers.length]; await sheet(); await btn('Stop syncing').first().click(); await has('Stop syncing? Both folders keep their items.'); await btn('Stop syncing').first().click(); await has('Stopped syncing.'); eq(await p.locator('.pane section').count(), 1); await p.keyboard.press('Escape'); eq([A.ciphers.length, B.ciphers.length], n) })
     await t('no hidden value was left in the window', async () => { const h = await p.content(); for (const s of ['edited-here', 'from-phone', 'newer-', 'old-pass', 'pin-secret', 'PASSKEY', 'pw-1']) if (h.includes(s)) throw new Error(s) })
     console.log(errs.length ? 'page errors: ' + errs.join(' | ') : 'no page errors')
   } catch (e) { fail++; console.log('FAIL', e.message) }

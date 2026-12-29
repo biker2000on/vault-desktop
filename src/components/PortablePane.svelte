@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte'
   import { store, s } from '../lib/store.svelte'
   import { live, type ExportKind, type Preview } from '../lib/live'
-  import Modal from './Modal.svelte'
+  import Pane from './Pane.svelte'
   const open = $derived(store.unlocked.filter((a) => store.canWrite(a.id)))
   let tab = $state<'export' | 'import'>('import'), acc = $state(''), how = $state<ExportKind>('protected'), master = $state(''), pass = $state(''), pass2 = $state(''), busy = $state(false), error = $state(''), done = $state('')
   let look = $state<Preview | null>(null), sealed = $state(''), doubles = $state(false)
@@ -25,7 +25,7 @@
   const bring = () => run(async () => { const e = await store.runImport(id, doubles); if (e) throw e; store.dialog = null })
   function other(to: string) { acc = to; look = null; error = done = ''; void live.importCancel() }
 </script>
-<Modal title="Import and export" onclose={() => (store.dialog = null)} width={520}>
+<Pane title="Import and export">
   {#if !open.length}<p>Unlock a vault that opens with rbw first.</p>
   {:else}
     <div class="tabs" role="radiogroup" aria-label="Direction">{#each [['import', 'Import'], ['export', 'Export']] as const as [k, l]}<label class:on={tab === k}><input class="vh" type="radio" name="direction" checked={tab === k} onchange={() => { tab = k; error = done = '' }} />{l}</label>{/each}</div>
@@ -50,9 +50,9 @@
     {#if open.length && tab === 'export'}<button class="btn primary" form="out" disabled={busy}>{busy ? 'Exporting…' : 'Export'}</button>
     {:else if look?.sealed}<button class="btn" onclick={() => (look = null)}>Choose another file</button><button class="btn primary" form="seal" disabled={busy || !sealed}>{busy ? 'Opening…' : 'Open the file'}</button>
     {:else if look && tab === 'import'}<button class="btn" disabled={busy} onclick={() => { look = null; error = '' }}>Choose another file</button><button class="btn primary" disabled={busy || !add} onclick={bring}>{busy ? 'Importing…' : add ? `Import ${s(add, 'item')}` : 'Nothing new to import'}</button>
-    {:else}<button class="btn" onclick={() => (store.dialog = null)}>Close</button>{/if}
+    {/if}
   {/snippet}
-</Modal>
+</Pane>
 <style>
   p { max-width: 65ch; } form { display: grid; gap: 14px; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .ck { display: flex; gap: 9px; align-items: center; } .go { justify-self: start; }
   .tabs { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--field-line); border-radius: 8px; justify-self: start; position: relative; } .tabs label { padding: 5px 12px; border-radius: 5px; font-weight: 600; color: var(--mut); } .tabs label:hover { background: var(--row-hover); color: var(--fg); } .tabs .on, .tabs .on:hover { background: var(--act); color: var(--act-fg); } .tabs label:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }

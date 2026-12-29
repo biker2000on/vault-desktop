@@ -24,7 +24,7 @@
       {#if r.reused.length}<p class="mut">Each group shares one password. If one website leaks it, the others are open too.</p>{#each r.reused as g}<ul>{#each g as a}{@render row(a, '')}{/each}</ul>{/each}{:else}<p class="mut">No password is used for more than one login.</p>{/if}</section>
     <section><h3>Weak: {r.weak.length}</h3>
       {#if r.weak.length}<ul>{#each r.weak as w}{@render row(w, LOOK[w.score])}{/each}</ul>{:else}<p class="mut">All of them are hard to guess.</p>{/if}</section>
-    <section><h3>Saved twice</h3><p class="mut">Finds logins you have more than once, and merges them.</p><button class="btn" onclick={() => (store.dialog = { kind: 'dupes' })}>Find duplicates</button></section>
+    <section><h3>Saved twice</h3><p class="mut">Finds logins you have more than once, and merges them.</p><button class="btn" onclick={() => (store.dialog = { kind: 'settings', at: 'dupes' })}>Find duplicates</button></section>
     {#if r.open.length}<section><h3>Websites without encryption: {r.open.length}</h3><p class="mut">These are saved with an http address. Change it to https if the website supports it.</p><ul>{#each r.open as a}{@render row(a, '')}{/each}</ul></section>{/if}
   {/if}
 </Modal>

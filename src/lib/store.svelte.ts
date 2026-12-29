@@ -18,7 +18,7 @@ export type Dialog =
   | { kind: 'movePlace'; place: 'folder' | 'col'; owner: string; path: string }
   | { kind: 'purge'; ids: string[] }
   | { kind: 'discard'; next: () => void }
-  | { kind: 'addAccount' } | { kind: 'settings' } | { kind: 'shortcuts' } | { kind: 'generator' } | { kind: 'pairs' } | { kind: 'agents' } | { kind: 'sends' } | { kind: 'health' } | { kind: 'portable' } | { kind: 'browser' } | { kind: 'dupes'; acc?: string; items?: string[] } | { kind: 'update' } | { kind: 'hello'; acc: string } | { kind: 'agentSetup'; item: Item } | { kind: 'pair'; from: Place }
+  | { kind: 'addAccount' } | { kind: 'settings'; at?: string } | { kind: 'shortcuts' } | { kind: 'generator' } | { kind: 'sends' } | { kind: 'health' } | { kind: 'dupes'; acc?: string; items?: string[] } | { kind: 'update' } | { kind: 'hello'; acc: string } | { kind: 'agentSetup'; item: Item } | { kind: 'pair'; from: Place }
 export interface TreeEdit { mode: 'new' | 'rename'; place: 'folder' | 'col'; owner: string; path: string }
 export type Drag = { kind: 'items'; ids: string[] } | { kind: 'place'; place: 'folder' | 'col'; owner: string; path: string }
 
@@ -872,7 +872,7 @@ class Store {
     const list = ids.map((id) => this.itemById.get(id)).filter((i): i is Item => !!i)
     try { for (const i of list) await live.agentsShare({ acc: i.acc, kind: 'item', place: i.id.slice(i.acc.length + 1) }, on) } catch (e) { return this.say(String(e)) } finally { await this.loadAgents() }
     const what = list.length === 1 ? list[0].name : s(list.length, 'item')
-    if (on && !this.agents?.on) this.dialog = { kind: 'agents' }
+    if (on && !this.agents?.on) this.dialog = { kind: 'settings' as const, at: 'agents' }
     else if (on) this.say(`Agents can ask to use ${what}`)
     else { const still = list.filter((i) => this.sharedWithAgents(i)).length; this.say(still ? `${still === 1 && list.length === 1 ? what : s(still, 'item')} can still be used through a shared folder` : `${what} ${list.length === 1 ? 'is' : 'are'} no longer shared with agents`) }
   }
@@ -885,7 +885,7 @@ class Store {
     const s = this.agentSide(place, owner, path)
     if (!s) return this.say(`${path} is only part of longer folder names. Create it as a folder first.`)
     try { await live.agentsShare(s, on); await this.loadAgents() } catch (e) { return this.say(String(e)) }
-    if (on && !this.agents?.on) this.dialog = { kind: 'agents' }
+    if (on && !this.agents?.on) this.dialog = { kind: 'settings' as const, at: 'agents' }
     else this.say(on ? `Agents can ask to use what's in ${leaf(path)}` : `${leaf(path)} is no longer shared with agents`)
   }
 

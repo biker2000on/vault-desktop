@@ -2,7 +2,7 @@
   import { ArrowLeftRight } from '@lucide/svelte'
   import { ago, store, s } from '../lib/store.svelte'
   import type { Pair } from '../lib/live'
-  import Modal from './Modal.svelte'
+  import Pane from './Pane.svelte'
   let stopping = $state('')
   const since = (p: Pair) => { const t = ago(p.last * 1000); return t === 'now' ? 'just now' : `${t} ago` }
   const status = (p: Pair) => {
@@ -12,7 +12,7 @@
     return shut.length ? `${at} Paused until ${shut.join(' and ')} ${shut.length === 1 ? 'is' : 'are'} unlocked.` : at
   }
 </script>
-<Modal title="Folder sync" onclose={() => (store.dialog = null)} width={600}>
+<Pane title="Folder sync">
   {#if !store.pairs.length}<p>No folders are synced yet. Right-click a folder or collection in the sidebar and choose <b>Sync with another vault</b>.</p>{/if}
   {#each store.pairs as p (p.id)}
     <section>
@@ -24,7 +24,7 @@
       {:else}<div class="do"><button class="btn" disabled={!store.ready(p) || !!store.pairing} onclick={() => store.runPair(p.id, true)}>Sync now</button><button class="btn" onclick={() => (stopping = p.id)}>Stop syncing</button></div>{/if}
     </section>
   {/each}
-</Modal>
+</Pane>
 <style>
   p { max-width: 65ch; } section { display: grid; gap: 10px; } section + section { border-top: 1px solid var(--line); padding-top: 16px; } .ends { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); gap: 14px; align-items: center; } .end { display: flex; gap: 10px; align-items: center; min-width: 0; } .tx { display: grid; min-width: 0; }
   .do { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .wait { background: var(--bar); border-radius: 6px; padding: 12px 13px; display: grid; gap: 10px; justify-items: start; }

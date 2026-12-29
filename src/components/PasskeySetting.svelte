@@ -14,4 +14,4 @@
 {:else if now === 'unsupported'}<p class="mut">This version of Windows can't use other apps for passkeys. It needs Windows 11 24H2 or later, fully updated.</p>{/if}
 {#if now && now !== 'unsupported'}<p class="mut">While this is on, Windows keeps a list of your passkeys' websites, usernames, entry names and vault names, even when your vaults are locked. The keys stay in your vault.</p>{/if}
 {#if error}<p class="err" role="alert">{error}</p>{/if}
-<style>.set { display: flex; justify-content: space-between; align-items: center; min-height: 36px; gap: 16px; } .note { background: var(--bar); border-radius: 6px; padding: 12px 13px; display: grid; gap: 10px; justify-items: start; } p { max-width: 65ch; }</style>
+<style>.note { background: var(--bar); border-radius: 6px; padding: 12px 13px; display: grid; gap: 10px; justify-items: start; } p { max-width: 65ch; }</style>

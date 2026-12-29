@@ -6,4 +6,3 @@
 </script>
 <label class="set"><span>Start with Windows, in the tray</span><input type="checkbox" checked={!!on} disabled={on === null} onchange={(e) => set(e.currentTarget.checked)} /></label>
 {#if error}<p class="err" role="alert">{error}</p>{/if}
-<style>.set { display: flex; justify-content: space-between; align-items: center; min-height: 36px; gap: 16px; }</style>

@@ -623,7 +623,7 @@ fn main() {
             app.manage(core.clone());
             let w = app.get_webview_window("main").ok_or("no window")?;
             tray::setup(app, &w)?;
-            if !std::env::args().any(|a| a == startup::HIDDEN) { w.show()? }
+            if !std::env::args().any(|a| a == startup::HIDDEN) { tray::first(&w)? }
             startup::mend();
             let (to, hwnd) = (app.handle().clone(), w.hwnd().map_or(0, |h| h.0 as usize));
             *core.news.lock().unwrap() = Some(Box::new(move |n| { let _ = to.emit("news", n); }));

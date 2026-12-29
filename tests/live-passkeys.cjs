@@ -36,7 +36,7 @@ srv.listen(0, '127.0.0.1', async () => {
     const errs = []; p.on('pageerror', (e) => errs.push(e.message))
     const t = async (name, f) => { try { const x = await f(); console.log('ok   ' + name + (x ? `  [${x}]` : '')) } catch (e) { fail++; console.log('FAIL ' + name + '\n     ' + e.message.split('\n').slice(0, 5).join('\n     ')); await p.screenshot({ path: out + 'fail-' + fail + '.png' }).catch(() => {}); for (let n = 0; n < 3; n++) await p.keyboard.press('Escape').catch(() => {}) } }
     const btn = (name) => p.getByRole('button', { name, exact: true }), has = (s) => p.getByText(s).first().waitFor(), dlg = (name) => p.getByRole('dialog', { name }), row = (n) => p.locator('#items [role=option]').filter({ has: p.getByText(n, { exact: true }) })
-    const get = (s, n) => s.open(s.ciphers.find((x) => x.name && s.open(x).name === n)), settings = () => btn('Settings').click()
+    const get = (s, n) => s.open(s.ciphers.find((x) => x.name && s.open(x).name === n)), settings = async () => { await btn('Settings').click(); await p.locator('dialog nav').getByRole('button', { name: 'Windows passkeys' }).click() }
     for (const [s, n] of [[A, 'Mine'], [B, 'Kim']]) { await p.getByRole('button', { name: 'Add account' }).last().click(); await p.getByLabel('Email').fill(s.EMAIL); await p.getByLabel('Name in the sidebar').fill(n); await p.locator('footer').getByRole('button', { name: 'Add account' }).click(); await p.getByLabel('Master password').fill(s.PASS); await p.keyboard.press('Enter'); await row('Item 0').waitFor() }
     let k1, k2, waiting
     await t('off until it is turned on', async () => { await settings(); await btn('Turn on').waitFor(); eq((await windows('get', getReq('site1.example'))).at, 'start') })

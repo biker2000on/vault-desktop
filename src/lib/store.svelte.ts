@@ -160,7 +160,7 @@ class Store {
   typeMenu(x: number, y: number, i: Item) { this.menu = { x, y, entries: this.typeEntries(i) } }
   typeEntries(i: Item): MenuEntry[] {
     const d = i.data, one = (label: string, what: Typed, ok: boolean) => ({ label, disabled: !ok, run: () => void this.typeAtClick(i, what) })
-    return [one('Type password where I click', 'password', !!d.password), one('Type username, Tab, password', 'login', !!d.password && !!d.username), one('Type username', 'username', !!d.username), one('Type one-time code', 'totp', !!d.totp)]
+    return [one('Type password where I click', 'password', !!d.password), one('Type username where I click', 'username', !!d.username), one('Type username, Tab, password', 'login', !!d.password && !!d.username), one('Type one-time code', 'totp', !!d.totp)]
   }
   canType = (i: Item) => this.real && i.type === 'login' && !i.deleted && (!i.reprompt || !!i.opened)
   /** Puts what the others know into one login, and the others in the trash. Returns why it failed, if it did. */

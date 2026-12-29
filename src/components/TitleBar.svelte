@@ -15,7 +15,7 @@
     <button class="icon" title="Generator (Ctrl+G)" aria-label="Generator" onclick={() => (store.dialog = { kind: 'generator' })}><WandSparkles size={17} /></button>
     <button class="icon" title="Sync all vaults" aria-label="Sync all vaults" onclick={() => store.sync()}><span class:spin={store.syncing.length}><RefreshCw size={17} /></span></button>
     <button class="icon" title="Lock all vaults (Ctrl+L)" aria-label="Lock all vaults" onclick={() => store.lockAll()}><Lock size={17} /></button>
-    <button class="icon" title="Settings" aria-label="Settings" onclick={() => (store.dialog = { kind: 'settings' })}><Settings size={17} /></button>
+    <button class="icon" title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => (store.dialog = { kind: 'settings' })}><Settings size={17} /></button>
     {#if native}
       <span class="gap"></span>
       <button class="icon" aria-label="Minimize" onclick={() => win('minimize')}><Minus size={17} /></button>

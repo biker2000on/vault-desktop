@@ -6,7 +6,7 @@
     { title: 'Items', list: [['New item', [['Ctrl', 'N']]], ['Open the website', [['Ctrl', 'O']]], ['Edit', [['Ctrl', 'E'], ['F2']]], ['Save while editing', [['Ctrl', 'S']]], ['Move or share', [['Ctrl', 'M']]], ['Move to trash', [['Del']]], ['Password and username generator', [['Ctrl', 'G']]]] },
     { title: 'Select', list: [['One item', [['Space'], ['Ctrl', 'Click']]], ['A range', [['Shift', 'Click']]], ['Everything shown', [['Ctrl', 'A']]], ['Clear the selection', [['Esc']]]] },
     { title: 'Folders and collections', list: [['Open or close', [['→'], ['←']]], ['Rename', [['F2']]], ['Delete', [['Del']]]] },
-    { title: 'Anywhere', list: [...(store.real && store.prefs.quick ? [['Quick search over any app', [store.prefs.quick.split('+')]] as [string, string[][]]] : []), ['Undo', [['Ctrl', 'Z']]], ['Lock all vaults', [['Ctrl', 'L']]], ['Show this list', [['?']]]] },
+    { title: 'Anywhere', list: [...(store.real && store.prefs.quick ? [['Quick search over any app', [store.prefs.quick.split('+')]] as [string, string[][]]] : []), ['Undo', [['Ctrl', 'Z']]], ['Lock all vaults', [['Ctrl', 'L']]], ['Settings', [['Ctrl', ',']]], ['Show this list', [['?']]]] },
   ]
 </script>
 <div class="ks">{#each keys as g}<section><h3>{g.title}</h3><dl>{#each g.list as [l, ways]}<div><dt>{l}</dt><dd>{#each ways as w, n}{#if n}<span class="mut">or</span>{/if}<span class="kb">{#each w as k}<kbd>{k}</kbd>{/each}</span>{/each}</dd></div>{/each}</dl></section>{/each}</div>

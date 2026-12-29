@@ -41,6 +41,7 @@
     if (e.key === 'Escape') { e.preventDefault(); clear(); void invoke('quick_hide') }
     else if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(hits.length - 1, at + 1) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1) }
+    else if (e.altKey && e.key.toLowerCase() === 't') { e.preventDefault(); void act(cur, 'type:username') }
     else if (e.ctrlKey && e.key.toLowerCase() === 't') { e.preventDefault(); void act(cur, e.shiftKey ? 'type:login' : 'type:password') }
     else if (e.key === 'Enter' && e.target === input) { e.preventDefault(); void act(cur, e.shiftKey ? 'show' : e.ctrlKey ? 'username' : e.altKey ? 'totp' : 'password') }
   }
@@ -57,7 +58,7 @@
   </div>
   {#if note}<p class="note err" role="alert">{note}</p>{/if}
   {#each list.shut as a (a.id)}<div class="lk"><Lock size={15} /><span>{a.name} is locked.</span>{#if a.hello}<button disabled={busy} onclick={() => unlock(a.id)}><Fingerprint size={15} />Unlock with Windows Hello</button>{/if}</div>{/each}
-  <footer class="key">{#if cur && cur.type === 'login' && !cur.closed}<span><b>Enter</b> Copy password</span><span><b>Ctrl+Enter</b> Username</span>{#if cur.has.includes('totp')}<span><b>Alt+Enter</b> Code</span>{/if}<span><b>Ctrl+T</b> Type password</span><span><b>Ctrl+Shift+T</b> Type both</span><span><b>Shift+Enter</b> Show</span>{:else if cur}<span><b>Enter</b> Show in Vault Desktop</span>{:else}<span><b>Esc</b> Close</span>{/if}</footer>
+  <footer class="key">{#if cur && cur.type === 'login' && !cur.closed}<span><b>Enter</b> Copy password</span><span><b>Ctrl+Enter</b> Username</span>{#if cur.has.includes('totp')}<span><b>Alt+Enter</b> Code</span>{/if}<span><b>Ctrl+T</b> Type password</span><span><b>Alt+T</b> Type username</span><span><b>Ctrl+Shift+T</b> Type both</span><span><b>Shift+Enter</b> Show</span>{:else if cur}<span><b>Enter</b> Show in Vault Desktop</span>{:else}<span><b>Esc</b> Close</span>{/if}</footer>
 </div>
 <style>
   .q { height: 100%; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--field-line); }

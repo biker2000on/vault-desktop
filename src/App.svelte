@@ -41,6 +41,7 @@
     const run = (f: () => void) => { e.preventDefault(); f() }
     const el = e.target as HTMLElement, writing = el.isContentEditable || el.matches?.('textarea, select, input:not([type=checkbox], [type=radio])')
     if (e.key === '?' && !c && !e.altKey && !writing && !store.palette) return run(() => (store.dialog = { kind: 'shortcuts' }))
+    if (c && k === ',') return run(() => { store.palette = false; store.dialog = { kind: 'settings' } })
     if (c && k === 'k') return run(() => (store.palette = !store.palette))
     if (store.palette) return
     if (c && k === 'g') return run(() => (store.dialog = { kind: 'generator' }))

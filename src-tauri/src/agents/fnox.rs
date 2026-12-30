@@ -56,7 +56,7 @@ impl Call<'_> {
             }
         }
         // anything else we started belongs to an agent as well
-        if up.iter().any(|p| p.0 == std::process::id() || is_agent(&p.1, || about(p.0).map(|a| a.args.join(" ")).unwrap_or_default())) {
+        if q["claude"] == true || up.iter().any(|p| p.0 == std::process::id() || is_agent(&p.1, || about(p.0).map(|a| a.args.join(" ")).unwrap_or_default())) {
             return Err(format!("Agents can't use fnox directly, because it could show them the keys. Use this instead: \"{}\" fnox -- COMMAND", self.agents().helper.display()));
         }
         let a = about(*pid).ok_or("Could not see how fnox was started.")?;

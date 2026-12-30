@@ -4,6 +4,7 @@
 // Usage: node tests/live-vm.cjs <playwright module path> <folder with fnox.exe>
 process.env.VAULT_DESKTOP_PIPE = String(process.pid) // apart from other suites
 const { chromium } = require(process.argv[2])
+delete process.env.CLAUDECODE // these play a person at a terminal, also when Claude runs them
 const { spawn, spawnSync } = require('child_process'), http = require('http'), net = require('net'), fs = require('fs'), os = require('os'), path = require('path')
 const make = require('../../rbw-windows/tests/server.cjs'), A = make(4, true, 'sam@example.com')
 const srv = http.createServer((q, r) => { q.url = q.url.replace(/^\/[^/]+/, ''); A.srv.emit('request', q, r) })

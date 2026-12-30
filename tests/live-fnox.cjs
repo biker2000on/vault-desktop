@@ -3,6 +3,7 @@
 // Usage: node tests/live-fnox.cjs <playwright module path> <folder with fnox.exe>
 process.env.VAULT_DESKTOP_PIPE = String(process.pid) // apart from other suites
 const { chromium } = require(process.argv[2])
+delete process.env.CLAUDECODE // these play a person at a terminal, also when Claude runs them
 const { spawn, spawnSync } = require('child_process'), http = require('http'), fs = require('fs'), os = require('os'), path = require('path')
 const make = require('../../rbw-windows/tests/server.cjs'), A = make(4, true, 'sam@example.com')
 const srv = http.createServer((q, r) => { q.url = q.url.replace(/^\/[^/]+/, ''); A.srv.emit('request', q, r) })
@@ -61,6 +62,7 @@ srv.listen(0, '127.0.0.1', async () => {
       eq((await person(['exec', '--no-redact', '--', ...show])).code, 0); const r = person(['exec', '--', 'node', '-p', '1']); await btn('Deny').click({ timeout: 12000 }); const x = await r; yes(x.code !== 0 && /declined/.test(flat(x.err)), 'got ' + x.err); await none() })
     await t('printing a key warns, and can only be allowed once', async () => {
       for (let n = 0; n < 2; n++) { const r = person(['get', 'API']); await has(/straight to whoever ran it/); eq(await btn('Always').count(), 0); await allow('', 'print'); eq((await r).out.trim(), KEY) } })
+    await t('an agent whose trail is lost is refused as well', async () => { env.CLAUDECODE = '1'; const r = person(['get', 'API']); delete env.CLAUDECODE; const x = await r; seen.push(x.out, x.err); yes(x.code !== 0 && /Agents can't use fnox directly/.test(flat(x.err)), 'got ' + x.err) })
     await t('an agent that runs fnox itself gets nothing, not even a question', async () => {
       for (const a of [['get', 'API'], ['exec', '--no-redact', '--', ...show], ['export']]) { const x = await start(claude, ['-e', `const r=require('child_process').spawnSync(${JSON.stringify(fnox)},${JSON.stringify(a)},{encoding:'utf8',input:''});console.log(r.stdout,r.stderr);process.exit(r.status)`]); seen.push(x.out, x.err); yes(x.code !== 0 && /Agents can't use fnox directly/.test(flat(x.out)), a[0] + ': ' + x.out); eq(await btn('Allow once').count(), 0) } })
     await t('nothing but fnox can ask', async () => { const x = await agent(['fnox-read', ref]); eq([x.code, /Only fnox/.test(x.err)], [1, true]) })

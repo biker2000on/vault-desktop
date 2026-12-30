@@ -58,7 +58,7 @@ pub fn dial() -> Res<Line> {
     Line::dial(&id, &key)
 }
 pub fn who() -> String {
-    common::caller(&common::ancestors(std::process::id()))
+    common::caller(&common::ancestors(std::process::id()), common::by_claude())
 }
 pub fn pair(code: &str) -> Res<i32> {
     let f = file().ok_or("Your user folder was not found.")?;
@@ -214,7 +214,7 @@ pub fn fnox_read(refs: Vec<String>) -> Res<Value> {
     let up = common::ancestors(std::process::id());
     let (pid, _) = up.iter().find(|p| p.1 != "vault-agent").filter(|p| p.1 == "fnox").ok_or("Only fnox can ask for this.")?;
     let asked = up.iter().position(|p| p.1 == "fnox").unwrap_or(0);
-    if up[asked..].iter().any(|p| p.1 == "vault-agent" || common::is_agent(&p.1, || common::about(p.0).map(|a| a.args.join(" ")).unwrap_or_default())) {
+    if common::by_claude() || up[asked..].iter().any(|p| p.1 == "vault-agent" || common::is_agent(&p.1, || common::about(p.0).map(|a| a.args.join(" ")).unwrap_or_default())) {
         return Err(format!("Agents can't use fnox directly, because it could show them the keys. Use this instead: \"{}\" fnox -- COMMAND", me()));
     }
     let a = common::about(*pid).ok_or("Could not see how fnox was started.")?;

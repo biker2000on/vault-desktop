@@ -107,10 +107,13 @@ pub fn ancestors(mut pid: u32) -> Vec<(u32, String)> {
     out
 }
 /// The program that started `vault-agent`, for the person to recognise. Shells in between say nothing useful.
-pub fn caller(up: &[(u32, String)]) -> String {
+/// Git Bash loses track of who started what, so then `claude`, which Claude Code leaves in the environment, has to do.
+pub fn caller(up: &[(u32, String)], claude: bool) -> String {
     let dull = ["vault-agent", "cmd", "powershell", "pwsh", "bash", "sh", "conhost", "timeout", "env", "nohup"];
-    up.iter().find(|p| !dull.contains(&p.1.as_str())).or(up.iter().find(|p| p.1 != "vault-agent")).map_or("A program".into(), |p| p.1.clone())
+    up.iter().find(|p| !dull.contains(&p.1.as_str())).map_or(if claude { "claude" } else { "A program in a terminal" }.into(), |p| p.1.clone())
 }
+/// Claude Code sets this for every command it runs.
+pub fn by_claude() -> bool { std::env::var_os("CLAUDECODE").is_some_and(|v| !v.is_empty()) }
 
 /// Ends a program together with everything it started.
 pub struct Job(HANDLE);
@@ -192,4 +195,17 @@ impl Blank {
 
 pub fn escape(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_asks_gets_a_name_the_person_knows() {
+        let up = |l: &[&str]| l.iter().enumerate().map(|(n, x)| (n as u32, x.to_string())).collect::<Vec<_>>();
+        assert_eq!(caller(&up(&["vault-agent", "timeout", "bash", "codex", "explorer"]), true), "codex");
+        assert_eq!(caller(&up(&["vault-agent", "timeout", "timeout"]), true), "claude");
+        assert_eq!(caller(&up(&["vault-agent", "timeout"]), false), "A program in a terminal");
+    }
 }

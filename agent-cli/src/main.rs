@@ -98,6 +98,7 @@ fn answer(r: &mut impl BufRead) -> Res<Value> {
 /// The host can't see who asks in a virtual machine, so there we say it.
 fn signed(v: &Value) -> Value {
     let mut v = v.clone();
+    if common::by_claude() { v["claude"] = json!(true) }
     if guest::linked() && v["who"].is_null() { v["who"] = json!(guest::who()) }
     v
 }

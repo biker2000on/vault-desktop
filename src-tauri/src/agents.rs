@@ -614,7 +614,7 @@ fn handle(core: &Arc<Core>, f: &File) {
     let text = |k: &str| q[k].as_str().unwrap_or_default();
     if q["ask"] == "browser" { return browser::handle(core, f, &q) }
     if q["ask"] == "feed" { return feed(core, text("ticket"), lines) }
-    let c = Call { core, pipe: f, who: common::caller(&ancestors(f)), vm: None };
+    let c = Call { core, pipe: f, who: common::caller(&ancestors(f), q["claude"] == true), vm: None };
     if !core.agents.saved.lock().unwrap().on {
         return c.say(&json!({ "error": "Agent access is turned off. The person can turn it on in Vault Desktop, under Settings." }));
     }

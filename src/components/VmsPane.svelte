@@ -12,7 +12,7 @@
   const same = (a: { acc: string; kind: string; place: string }, b: { acc: string; kind: string; place: string }) => a.acc === b.acc && a.kind === b.kind && a.place === b.place
 </script>
 <Pane title="Virtual machines">
-  <p>Claude and fnox in a VMware virtual machine can use the vaults on this PC. Each machine gets only what you pick for it, and you approve each use here.</p>
+  <p>Claude and fnox in a VMware virtual machine can use the vaults on this PC. Each machine gets only what you pick for it, and you decide here how often you're asked.</p>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   {#if g && !g.on}<div class="set"><span>Agent access is turned off</span><button class="btn primary" disabled={busy} onclick={() => act(() => live.agentsSet(true))}>Turn on</button></div>
   {:else if g}
@@ -21,6 +21,7 @@
         {#if g.places.length}<ul>{#each g.places as x (x.acc + x.kind + x.place)}{@const y = store.sideName(x)}<li><label><input type="checkbox" disabled={busy} checked={v.places.some((p) => same(p, x))} onchange={(e) => { const on = e.currentTarget.checked; void act(() => live.vmShare(v.id, x, on)) }} /><span class="tx"><b class="cut">{y.path || (y.locked ? 'Locked' : x.kind === 'item' ? 'Deleted item' : 'Folder not found')}</b><span class="mut cut">{y.vault}</span></span></label></li>{/each}</ul>
         {:else}<p class="mut">There is nothing to pick yet. Right-click a folder or an item, choose <b>Let agents use this</b>, then come back.</p>{/if}
         {#if g.places.length && !v.places.length}<p class="mut">{v.name} can't use anything until you pick something.</p>{/if}
+        {#if v.places.length}<label class="quiet"><input type="checkbox" disabled={busy} checked={v.quiet} onchange={(e) => { const x = e.currentTarget, on = x.checked; x.checked = v.quiet; void act(() => live.vmQuiet(v.id, on)) }} /><span><b>Don't ask for {v.name} either</b><span class="mut">Keys set to <b>Don't ask</b> under Agent access then go to {v.name} without asking you. Anything running in there could take them, so only turn this on for a machine you trust.</span></span></label>{/if}
       </section>
     {/each}
     <section><h3>Add a virtual machine</h3>
@@ -42,6 +43,7 @@
 <style>
   p { max-width: 65ch; } section { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 16px; } h3 { font-size: 15px; } .top { display: flex; gap: 24px; align-items: center; justify-content: space-between; } .btn { flex: none; }
   ul { list-style: none; padding: 0; margin: 0; } li + li { border-top: 1px solid var(--line); } ul label { display: flex; align-items: center; gap: 12px; min-height: 46px; } ul input { width: 16px; height: 16px; accent-color: var(--act); flex: none; } .tx { display: grid; min-width: 0; }
+  .quiet { display: flex; gap: 12px; padding: 10px 0 4px; border-top: 1px solid var(--line); } .quiet input { margin-top: 2px; } .quiet > span { display: grid; gap: 2px; max-width: 65ch; }
   ol { margin: 0; padding-left: 20px; display: grid; gap: 12px; } ol li + li { border: 0; } .cmd { display: flex; gap: 10px; align-items: center; background: var(--bar); border: 1px solid var(--line); border-radius: 6px; padding: 8px 8px 8px 12px; margin-top: 6px; } code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; font: 13px/1.5 var(--mono); }
   form { display: flex; gap: 10px; align-items: flex-end; } form label { flex: 1; max-width: 320px; }
 </style>

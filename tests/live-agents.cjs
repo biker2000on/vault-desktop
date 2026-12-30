@@ -169,6 +169,6 @@ web.listen(0, '127.0.0.1', () => srv.listen(0, '127.0.0.1', async () => {
   for (const k of kids) if (k.exitCode === null) k.kill()
   if (app.exitCode === null) { const g = new Promise((r) => app.on('exit', r)); app.kill(); await g }
   for (const d of profiles()) { spawnSync(rbw, ['stop-agent'], { env: { ...process.env, RBW_PROFILE: d.slice(4) } }); for (const r of [process.env.LOCALAPPDATA, process.env.APPDATA]) fs.rmSync(path.join(r, d), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
-  await new Promise((r) => setTimeout(r, 600)); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  await new Promise((r) => setTimeout(r, 600)); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) } catch (e) { console.log('left behind, remove it by hand: ' + dir) }
   console.log(fail + ' failed'); process.exit(fail ? 1 : 0)
 }))

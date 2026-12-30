@@ -19,6 +19,9 @@ pub struct Vm {
     key: String,
     at: u64,
     pub places: Vec<Side>,
+    /// "Don't ask" counts for this machine too.
+    #[serde(default)]
+    pub quiet: bool,
 }
 struct Pairing { code: String, name: String, end: Instant }
 #[derive(Default)]
@@ -42,7 +45,7 @@ impl Agents {
         p
     }
     pub(super) fn vm_state(&self, s: &Saved) -> (Value, Value) {
-        let vms = s.vms.iter().map(|v| json!({ "id": v.id, "name": v.name, "at": v.at, "places": v.places })).collect();
+        let vms = s.vms.iter().map(|v| json!({ "id": v.id, "name": v.name, "at": v.at, "places": v.places, "quiet": v.quiet })).collect();
         (vms, self.pairing().as_ref().map_or(Value::Null, |p| json!({ "code": p.code, "name": p.name, "left": p.end.saturating_duration_since(Instant::now()).as_secs() })))
     }
     /// Listens for machines while there are any, and not otherwise.
@@ -89,6 +92,15 @@ impl Agents {
         if on { v.places.push(side) }
         self.save(&s)
     }
+    /// Whether what is set to "Don't ask" goes without asking for this machine too. Turning it on takes Windows Hello.
+    pub fn vm_quiet(&self, id: &str, on: bool) -> Result<()> {
+        let gone = "That virtual machine is no longer paired.";
+        let name = self.saved.lock().unwrap().vms.iter().find(|v| v.id == id).ok_or(gone)?.name.clone();
+        if on && !hello(*self.hwnd.lock().unwrap(), &format!("Let {name} use keys without asking you"))? { return Err("You didn't confirm this with Windows Hello, so nothing changed.".into()) }
+        let mut s = self.saved.lock().unwrap();
+        s.vms.iter_mut().find(|v| v.id == id).ok_or(gone)?.quiet = on;
+        self.save(&s)
+    }
     pub fn vm_forget(&self, core: &Arc<Core>, id: &str) -> Result<()> {
         {
             let mut s = self.saved.lock().unwrap();
@@ -127,7 +139,7 @@ fn pair(core: &Arc<Core>, line: &Line) {
     let mut key = zeroize::Zeroizing::new([0u8; 32]);
     OsRng.fill_bytes(&mut *key);
     let go = || -> Result<()> {
-        let vm = Vm { id: random(), name: p.name.clone(), key: STANDARD.encode(&*crate::hello::own(&*key, true)?), at: now(), places: vec![] };
+        let vm = Vm { id: random(), name: p.name.clone(), key: STANDARD.encode(&*crate::hello::own(&*key, true)?), at: now(), places: vec![], quiet: false };
         let mut say = json!({ "id": vm.id, "name": vm.name, "key": STANDARD.encode(*key) });
         let mut w = line;
         let sent = w.write_all(format!("{say}\n").as_bytes());

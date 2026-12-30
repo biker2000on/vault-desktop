@@ -31,7 +31,7 @@ export interface AgentSide { acc: string; kind: 'folder' | 'col' | 'item'; place
 /** How to ask before agents use it. */
 export type AgentAsk = 'hello' | 'click' | 'quiet'
 /** A paired virtual machine, and what it may use out of what agents may. */
-export interface AgentVm { id: string; name: string; at: number; places: AgentSide[] }
+export interface AgentVm { id: string; name: string; at: number; places: AgentSide[]; /** "Don't ask" counts for it too. */ quiet: boolean }
 export interface AgentState { vms: AgentVm[]; pairing: { code: string; name: string; left: number } | null; on: boolean; /** `ask` is null while the vault is locked. */ places: (AgentSide & { ask: AgentAsk | null })[]; unsaved: Record<string, string>; program: string; moved: boolean; log: AgentEvent[]; rules: { vm: string | null; id: string; kind: AgentUse; target: string; keys: AgentKey[]; at: number }[]; live: { id: string; kind: AgentUse; who: string; target: string; keys: AgentKey[]; at: number }[] }
 export interface Pair { id: string; sides: [PairSide, PairSide]; items: number; last: number; problem: string | null; waiting: number }
 type Two = [number, number]
@@ -161,6 +161,7 @@ export const live = {
   vmPair: (name: string) => invoke<void>('vm_pair', { name }),
   vmCancel: () => invoke<void>('vm_cancel'),
   vmShare: (id: string, side: AgentSide, on: boolean) => invoke<void>('vm_share', { id, side, on }),
+  vmQuiet: (id: string, on: boolean) => invoke<void>('vm_quiet', { id, on }),
   vmForget: (id: string) => invoke<void>('vm_forget', { id }),
   agentPrompt: () => invoke<AgentPrompt | null>('agent_prompt'),
   /** `how` is once, session or always; for an import it says what to save and where. */

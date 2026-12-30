@@ -368,8 +368,8 @@ impl Call<'_> {
         // printing a key hands it over, so that is always asked and confirmed
         let places = self.places();
         let mode = if u.once { shared::Mode::Hello } else { u.keys.iter().map(|k| self.core.peek(&k.acc, |v| Ok(shared::mode_of(v, &k.acc, &places, &k.item)))).collect::<Result<Vec<_>>>()?.into_iter().min().unwrap_or(shared::Mode::Hello) };
-        // this PC can't check what a machine runs, so there it still asks
-        if mode == shared::Mode::Quiet && self.vm.is_none() {
+        // this PC can't check what a machine runs, so there it asks until the person says otherwise for that machine
+        if mode == shared::Mode::Quiet && self.vm.is_none_or(|v| g.saved.lock().unwrap().vms.iter().any(|x| x.id == v.id && x.quiet)) {
             g.note(self, u, "quiet");
             return Ok(values);
         }

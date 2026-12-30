@@ -70,13 +70,22 @@ async function offers() {
   l.append(c, 'Offer to save logins I type')
   return l
 }
+/** Chrome doesn't give Ctrl+Shift+L to an extension by itself, nor when another one has it. The person can. */
+async function taken() {
+  const c = (await chrome.commands.getAll().catch(() => [])).find((x) => x.name === 'fill')
+  if (!c || c.shortcut) return []
+  const box = el('div', 'taken'), b = el('button', 'code', 'Set shortcut')
+  b.onclick = () => { if (chrome.commands.openShortcutSettings) void chrome.commands.openShortcutSettings(); else void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); window.close() }
+  box.append(el('p', 'mut', 'The fill shortcut has no keys yet. Set it to Ctrl+Shift+L once.'), b)
+  return [box]
+}
 async function list() {
-  const [r, t, o] = await Promise.all([send({ do: 'list' }), send({ do: 'typed' }).catch(() => null), offers()])
+  const [r, t, o, k] = await Promise.all([send({ do: 'list' }), send({ do: 'typed' }).catch(() => null), offers(), taken()])
   if (stopped(r)) return
   const ask = t?.state === 'new' && t.vaults.length ? [keep(t)] : []
   const open = button('Open Vault Desktop', () => { void send({ do: 'show' }); window.close() })
   const shut = r.locked.length ? `${names(r.locked)} ${r.locked.length > 1 ? 'are' : 'is'} locked.` : ''
-  if (!r.items.length) return show(...ask, el('p', '', `No login is saved for ${r.site}.`), ...(shut ? [el('p', 'mut', shut)] : []), open, o)
+  if (!r.items.length) return show(...ask, el('p', '', `No login is saved for ${r.site}.`), ...(shut ? [el('p', 'mut', shut)] : []), open, o, ...k)
   const rows = r.items.map((i) => {
     const row = el('div', 'row'), f = el('button', 'fill')
     f.append(el('b', '', i.name || 'Untitled'), el('span', 'mut', i.closed ? 'Asks for your master password in the app' : [i.username, i.vault].filter(Boolean).join(', ')))
@@ -87,7 +96,7 @@ async function list() {
     return row
   })
   if (shut) rows.push(el('p', 'mut note', shut))
-  show(...ask, ...rows, o)
+  show(...ask, ...rows, o, ...k)
   main.className = 'list'
 }
 main.addEventListener('keydown', (e) => {

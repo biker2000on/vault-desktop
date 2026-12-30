@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Vault Desktop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Fills and saves logins with Vault Desktop.",
   "browser_specific_settings": {
     "gecko": { "id": "vault-desktop@biker2000on.github.io", "strict_min_version": "140.0", "data_collection_permissions": { "required": ["none"] } }
   },
-  "permissions": ["activeTab", "scripting", "storage", "alarms", "nativeMessaging"],
+  "permissions": ["activeTab", "tabs", "scripting", "storage", "alarms", "nativeMessaging"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "background": { "scripts": ["fill.js", "worker.js"] },
   "icons": { "128": "icon.png" },
   "action": { "default_popup": "popup.html", "default_title": "Fill a login", "default_icon": "icon.png" },
-  "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+V" } } }
+  "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+V" } }, "fill": { "suggested_key": { "default": "Ctrl+Shift+L" }, "description": "Fill the login used last on this website, again for the next one" } }
 }

@@ -17,3 +17,4 @@ button { font: inherit; color: inherit; background: none; border: 0; border-radi
 .keep { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; } .keep b:focus { outline: none; } .keep label { display: grid; gap: 3px; font-size: 13px; } .keep input, .keep select { font: inherit; font-size: 14px; color: inherit; background: var(--bg); border: 1px solid var(--mut); border-radius: 6px; padding: 6px 8px; width: 100%; min-width: 0; } .keep .bad:empty { display: none; } .go { display: flex; gap: 8px; } .go .act { flex: none; }
 .offers { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: var(--mut); font-size: 13px; }
 .note { padding: 8px 10px 6px; }
+.taken { display: flex; align-items: center; gap: 8px; padding: 8px 4px 4px 10px; border-top: 1px solid var(--line); font-size: 13px; }

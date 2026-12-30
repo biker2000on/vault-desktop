@@ -18,7 +18,7 @@ const page = async () => (await chrome.tabs.query({ active: true, currentWindow:
 /** How long a login someone typed is remembered, in memory only. */
 const KEEP = 5 * 60_000
 const offer = async (l) => ask({ do: 'offer', token: await token(), url: l.origin + '/', username: l.username, password: l.password })
-const drop = async (tab) => { await chrome.storage.session.remove('t' + tab); await chrome.action.setBadgeText({ tabId: tab, text: '' }).catch(() => {}) }
+const drop = async (tab) => { await chrome.storage.session.remove('t' + tab); await chrome.action.setBadgeText({ tabId: tab, text: '' }).catch(() => {}); await paint(tab).catch(() => {}) }
 const anywhere = { origins: ['https://*/*', 'http://*/*'] }
 /** Forgets what is too old. An alarm does it, because a timer ends with this worker, which the browser stops when idle. */
 async function sweep() {
@@ -68,6 +68,68 @@ chrome.tabs.onUpdated.addListener(async (tab, what) => {
   if ((await page())?.id === tab) await chrome.action.openPopup?.().catch(() => {})
 })
 
+/** Shows how many logins fit the page in front. Only the app knows, and it answers with a number. */
+async function paint(id) {
+  const waiting = async () => { const { ['t' + id]: x } = await chrome.storage.session.get('t' + id); return x?.password && Date.now() - x.at < KEEP }
+  const tab = await chrome.tabs.get(id).catch(() => null), mine = await token()
+  if (!tab?.active || !mine || !/^https?:/.test(tab.url ?? '') || await waiting()) return
+  const r = await ask({ do: 'count', token: mine, url: tab.url })
+  // the person may have moved on while the app was looking
+  if ((await chrome.tabs.get(id).catch(() => null))?.url !== tab.url || await waiting()) return
+  await chrome.action.setBadgeBackgroundColor({ color: '#14286e' })
+  await chrome.action.setBadgeText({ tabId: id, text: r.count ? (r.count > 99 ? '99+' : String(r.count)) : '' }).catch(() => {})
+}
+const paintFront = async (windowId) => { for (const t of await chrome.tabs.query({ active: true, ...(windowId ? { windowId } : {}) })) await paint(t.id).catch(() => {}) }
+chrome.tabs.onActivated.addListener(({ tabId }) => void paint(tabId).catch(() => {}))
+chrome.tabs.onUpdated.addListener((tab, what) => { if (what.url || what.status === 'complete') void paint(tab).catch(() => {}) })
+// back from unlocking the vault, for one
+chrome.windows.onFocusChanged.addListener((w) => { if (w > 0) void paintFront(w) })
+chrome.runtime.onStartup.addListener(() => void paintFront())
+chrome.runtime.onInstalled.addListener(() => void paintFront())
+
+async function fillTab(tab, ref) {
+  const r = await ask({ do: 'get', token: await token(), url: tab.url, ref })
+  if (r.error || r.need) return r
+  // Without more rights than this tab, Chrome only lets us into frames of the page's own website.
+  const all = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: fillPage, args: [new URL(tab.url).origin, r] })
+  const did = all.map((x) => x.result).filter(Boolean)
+  if (did.some((x) => x.moved)) return { error: 'The page changed. Try again.' }
+  const filled = [...new Set(did.flatMap((x) => x.filled ?? []))]
+  if (filled.length) {
+    const { used = {} } = await chrome.storage.local.get('used')
+    used[ref] = Date.now()
+    await chrome.storage.local.set({ used: Object.fromEntries(Object.entries(used).sort((a, b) => b[1] - a[1]).slice(0, 300)) })
+  }
+  return { filled }
+}
+/** Runs in the page: whether the person is still in a field that was just filled, not on the next step of a sign-in. */
+function stillThere() {
+  let e = document.activeElement
+  while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+  return e?.tagName === 'INPUT' && e.value !== ''
+}
+/** The shortcut: fills the login used last on this website. Pressed again soon after, it takes the next one, like Bitwarden. */
+async function shortcut(tab) {
+  const more = () => chrome.action.openPopup?.().catch(() => {})
+  const r = await ask({ do: 'list', token: await token(), url: tab?.url ?? '' })
+  const open = (r.items ?? []).filter((i) => !i.closed)
+  // the popup says what is wrong, or that nothing is saved
+  if (!open.length) return void (await more())
+  const { used = {} } = await chrome.storage.local.get('used'), { cycle: c } = await chrome.storage.session.get('cycle')
+  let at = 0
+  for (let n = 1; n < open.length; n++) if ((used[open[n].ref] ?? 0) > (used[open[at].ref] ?? 0)) at = n
+  if (c && c.tab === tab.id && c.url === tab.url && Date.now() - c.at < 5000) {
+    const was = open.findIndex((i) => i.ref === c.ref)
+    const all = was < 0 ? [] : await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: stillThere })
+    if (all.some((x) => x.result)) at = (was + 1) % open.length
+    else if (was >= 0) at = was
+  }
+  const did = await fillTab(tab, open[at].ref)
+  if (!did.filled?.length) return void (await more())
+  await chrome.storage.session.set({ cycle: { tab: tab.id, url: tab.url, ref: open[at].ref, at: Date.now() } })
+}
+chrome.commands.onCommand.addListener((name, tab) => { if (name === 'fill') void (async () => shortcut(tab ?? await page()))().catch(() => {}) })
+
 const actions = {
   async list() {
     const tab = await page()
@@ -75,19 +137,13 @@ const actions = {
   },
   async connect() {
     const r = await ask({ do: 'connect' })
-    if (r.token) await chrome.storage.local.set({ token: r.token })
+    if (r.token) { await chrome.storage.local.set({ token: r.token }); void paintFront() }
     return r.token ? { ok: true } : r
   },
   async show() { return ask({ do: 'show', token: await token() }) },
   async fill({ ref }) {
     const tab = await page()
-    const r = await ask({ do: 'get', token: await token(), url: tab.url, ref })
-    if (r.error || r.need) return r
-    // Without more rights than this tab, Chrome only lets us into frames of the page's own website.
-    const all = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: fillPage, args: [new URL(tab.url).origin, r] })
-    const did = all.map((x) => x.result).filter(Boolean)
-    if (did.some((x) => x.moved)) return { error: 'The page changed. Try again.' }
-    return { filled: [...new Set(did.flatMap((x) => x.filled ?? []))] }
+    return fillTab(tab, ref)
   },
   /** What was typed into this tab: seen while signing in, or still on the page now. */
   async typed() {

@@ -101,6 +101,8 @@ fn answer(core: &Arc<Core>, f: &File, q: &Value) -> Result<Value> {
             items.sort_by_key(|i| (i["closed"] == true, i["name"].as_str().unwrap_or_default().to_lowercase()));
             Ok(json!({ "items": items, "locked": locked, "site": page.host_str() }))
         }
+        // for the number on the extension's button
+        "count" => Ok(json!({ "count": accounts.iter().filter_map(|a| core.peek(&a.id, |v| Ok(v.items.iter().filter_map(|i| i.login()).filter(|l| matches(l, &page)).count())).ok()).sum::<usize>() })),
         "get" => {
             let (acc, item) = text("ref").split_once(':').ok_or("That login is no longer there.")?;
             core.peek(acc, |v| {

@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Vault Desktop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Fills and saves logins with Vault Desktop.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAscmTH66CAXkGQ8oeHGD9XiSpA5IJud9+dNiU2o19ZP+fzVakP4XB8yznKBmaeLzdmvbBf2X5TXts0YWVbl1mVJ/aJlBKZcydlypapVuYyTPdTdhcUQCfEU+BGALocY7L1EEq+cjP5YCSGoaDmX3A3UUQnPWugQRfvqes5u258S7sSUQqa/BZqU1uGdOXQ9Teou5aF+7qCyj6bYrNKceyb9I/i2blPsKVAO0owPodg42K4km3UZPCHhQ9l4dMF++o3A1OcOqChaWaoQ3lnw/Ab+K296zSCR/R1BcC+rupDv6Z9f+jkHZZFhHSsRmqCM8/ibPKBSB9DBbtEpu+vqsaswIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",
+    "tabs",
     "scripting",
     "storage",
     "alarms",
@@ -32,6 +33,12 @@
       "suggested_key": {
         "default": "Alt+Shift+V"
       }
+    },
+    "fill": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L"
+      },
+      "description": "Fill the login used last on this website, again for the next one"
     }
   }
 }

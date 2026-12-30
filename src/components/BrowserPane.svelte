@@ -10,7 +10,7 @@
   async function run(f: () => Promise<void>) { busy = true; error = ''; try { await f(); await look() } catch (e) { error = String(e) } busy = false }
 </script>
 <Pane title="Browser filling">
-  <p>Fills usernames, passwords and one-time codes in Chrome, Edge, Brave or Firefox, and saves new ones. Press Alt+Shift+V on a sign-in page, or click the extension.</p>
+  <p>Fills usernames, passwords and one-time codes in Chrome, Edge, Brave or Firefox, and saves new ones. On a sign-in page, <b>Ctrl+Shift+L</b> fills the login you used last, and pressing it again fills the next one. <b>Alt+Shift+V</b> or a click on the extension shows the list. The number on the extension is how many logins fit the website.</p>
   {#if now?.on}
     <label class="f"><span>Browser</span><select bind:value={fox}><option value={false}>Chrome, Edge or Brave</option><option value={true}>Firefox</option></select></label>
     {#if fox}<ol>
@@ -23,10 +23,11 @@
       <li>In your browser, open <b>chrome://extensions</b> and turn on <b>Developer mode</b>.</li>
       <li>Choose <b>Load unpacked</b> and pick this folder:<div class="path"><code>{now.folder}</code><button class="btn" onclick={() => store.copy(now!.folder, 'Folder path')}><Copy size={15} />Copy</button><button class="btn" onclick={() => live.browserFolder(false)}>Show</button></div></li>
       <li>Click the Vault Desktop extension, choose <b>Connect</b>, and confirm it here.</li>
+      <li>Open <b>chrome://extensions/shortcuts</b> and set Vault Desktop's fill shortcut to <b>Ctrl+Shift+L</b>. Chrome doesn't do that by itself. If Bitwarden's extension has those keys, clear them there first.</li>
     </ol>{/if}
     <p>To be offered new logins as you sign in, open the extension and turn on <b>Offer to save</b>.</p>
     {#if now.browsers.length}<div><h3>Connected</h3><ul>{#each now.browsers as b (b.id)}<li><span>{b.name}<span class="mut">, since {new Date(b.at * 1000).toLocaleDateString()}</span></span><button class="btn" disabled={busy} aria-label="Disconnect {b.name}" onclick={() => run(() => live.browserForget(b.id))}>Disconnect</button></li>{/each}</ul></div>{:else}<p class="mut">No browser is connected yet.</p>{/if}
-    <p class="mut">A login is offered only on the website it's saved for, and filled only when you click it. Once it's filled, that page and your other extensions can read it.</p>
+    <p class="mut">A login is offered only on the website it's saved for, and filled only when you press the shortcut or pick it. Once it's filled, that page and your other extensions can read it.</p>
   {:else if now}<p class="mut">You add a small extension to your browser yourself. It works only while Vault Desktop is running and your vault is unlocked.</p>{/if}
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   {#snippet footer()}{#if now?.on}<button class="btn" disabled={busy} onclick={() => run(() => live.browserSet(false))}>Turn off</button>{:else}<button class="btn primary" disabled={busy || !now} onclick={() => run(() => live.browserSet(true))}>Turn on</button>{/if}{/snippet}

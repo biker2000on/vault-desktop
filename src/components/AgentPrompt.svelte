@@ -19,20 +19,20 @@
   const lasting = $derived(!p.once && (!p.vm || p.kind === 'request' || p.kind === 'connect'))
 </script>
 {#if p.stage === 'unlock' && acc}
-  <Modal title={p.kind === 'import' ? `${who} wants to save keys to a vault` : p.kind === 'fnox' ? `${who} wants to use a key from a vault` : `${who} wants to use an item in ${acc.name}`} onclose={deny} width={440}>
+  <Modal firm title={p.kind === 'import' ? `${who} wants to save keys to a vault` : p.kind === 'fnox' ? `${who} wants to use a key from a vault` : `${who} wants to use an item in ${acc.name}`} onclose={deny} width={440}>
     <p>{p.kind === 'import' ? 'Unlock the vault to choose which ones.' : p.kind === 'fnox' ? 'Unlock the vault that holds it.' : 'Unlock the vault to see which one.'}</p>
     {#if ['import', 'fnox'].includes(p.kind) && shut.length > 1}<label class="f"><span>Vault to unlock</span><select value={acc.id} onchange={(e) => (chosen = e.currentTarget.value)}>{#each shut as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}
     {#key acc.id}<Unlock account={acc} bare />{/key}
   </Modal>
 {:else if p.stage === 'allow' && (p.kind === 'import' || p.kind === 'switch')}{#key p.id}<AgentImport {p} />{/key}
 {:else if p.stage === 'allow' && p.kind === 'browser'}
-  <Modal title="Connect {who} to your vaults?" onclose={deny} width={460}>
+  <Modal firm title="Connect {who} to your vaults?" onclose={deny} width={460}>
     <p>The Vault Desktop extension in {who} will be able to fill logins on the websites they are saved for, while your vaults are unlocked. It fills one only when you click it.</p>
     <p class="err">Only allow this if you just clicked Connect in {who}.</p>
     {#snippet footer()}<button class="btn" onclick={deny}>Deny</button><button class="btn primary" disabled={!!sent} onclick={() => allow('once')}>{sent ? 'Confirm in Windows Hello…' : 'Connect'}</button>{/snippet}
   </Modal>
 {:else if p.stage === 'allow'}
-  <Modal {title} onclose={deny} width={760} calm={!p.hello}>
+  <Modal firm {title} onclose={deny} width={760} calm={!p.hello}>
     {#if p.vm && p.kind !== 'request' && p.kind !== 'connect'}<p>{p.once ? `This hands ${p.keys.length === 1 ? 'the key' : 'the keys'} straight to whoever ran it in ${p.vm}. Only allow it if you just typed this yourself.` : `This program in the virtual machine ${p.vm} will get ${p.keys.length === 1 ? 'the key' : 'the keys'}.`}</p><p class="err">This PC can't check what {p.vm} really runs. Only allow this if you expect it.</p><pre>{p.target}</pre>
     {:else if p.kind === 'request'}<p>The key will be sent to <b>{host}</b>. {who} gets the answer, not the key.</p><pre>{p.detail}</pre>
     {:else if p.kind === 'connect'}<p>The key will be sent to the MCP server at <b>{host}</b> with every request {who} makes to it.</p><pre>{p.target}</pre>

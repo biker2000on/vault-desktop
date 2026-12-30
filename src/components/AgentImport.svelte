@@ -26,7 +26,7 @@
   function change() { sent = true; void live.agentAnswer(p.id, 'once') }
 </script>
 {#if p.kind === 'import'}
-  <Modal title={known === p.entries.length ? `Use ${s(known, 'key')} from your vault?` : `Save ${s(p.entries.length, 'key')} to your vault?`} onclose={deny} width={680}>
+  <Modal firm title={known === p.entries.length ? `Use ${s(known, 'key')} from your vault?` : `Save ${s(p.entries.length, 'key')} to your vault?`} onclose={deny} width={680}>
     <p>{who} found {p.entries.length === 1 ? 'this key' : 'these keys'} in a file. {who} sees the {p.entries.length === 1 ? 'name' : 'names'}, not what {p.entries.length === 1 ? 'it holds' : 'they hold'}. {`The file stays as it is.${!known || known === p.entries.length ? '' : known === 1 ? ' One of them is in your vault already.' : ` ${known} of them are in your vault already.`}`}</p>
     <pre>{p.target}</pre>
     <div class="list">{#each p.entries as e, n}<div class="key"><label><input type="checkbox" checked={!off.includes(n)} onchange={() => (off = off.includes(n) ? off.filter((x) => x !== n) : [...off, n])} /><span class="tx"><b class="cut">{e.title}</b><span class="mut cut">{e.name}{#if e.twin && source(n) < 0}, the same key as {e.twin}{/if}</span></span></label>
@@ -40,7 +40,7 @@
     {#snippet footer()}<button class="btn" onclick={deny}>Don't save</button><button class="btn primary" disabled={sent || !on.length || (take.length > 0 && !home)} onclick={save}>{sent ? 'Confirm in Windows Hello…' : label}</button>{/snippet}
   </Modal>
 {:else}
-  <Modal title={env ? `Let fnox take ${s(p.entries.length, 'key')} from your vault?` : `Take keys for ${s(p.entries.length, 'MCP server')} from your vault?`} onclose={deny} width={680}>
+  <Modal firm title={env ? `Let fnox take ${s(p.entries.length, 'key')} from your vault?` : `Take keys for ${s(p.entries.length, 'MCP server')} from your vault?`} onclose={deny} width={680}>
     <p>{env ? `${who} wants to list these keys in a fnox settings file. It says where each key is in your vault, not what it holds. Your .env file stays as it is.` : `${who} wants to change your MCP settings so the keys are no longer in the file. A copy of the file is kept.`}</p>
     <pre>{p.target}</pre>
     <div class="list">{#each p.entries as e}<div class="row"><span class="tx"><b class="cut">{e.name}</b>{#if e.title}<span class="mut cut">Only in {e.title}</span>{/if}</span></div>{/each}</div>

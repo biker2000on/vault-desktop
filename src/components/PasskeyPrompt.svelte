@@ -27,18 +27,18 @@
   function use(a: { acc: string; item: string | null }) { sent = true; void live.passkeyAnswer(p.id, a) }
 </script>
 {#if p.stage === 'unlock' && acc}
-  <Modal title="{p.rp} is asking for a passkey" onclose={cancel} width={440}>
+  <Modal firm title="{p.rp} is asking for a passkey" onclose={cancel} width={440}>
     {#if accounts.length > 1}<label class="f"><span>Vault to unlock</span><select value={acc.id} onchange={(e) => (chosen = e.currentTarget.value)}>{#each accounts as a (a.id)}<option value={a.id}>{a.name} ({a.email})</option>{/each}</select></label>{/if}
     {#key acc.id}<Unlock account={acc} bare />{/key}
   </Modal>
 {:else if p.stage === 'pick'}
-  <Modal title="Sign in to {p.rp}" onclose={cancel} width={440}>
+  <Modal firm title="Sign in to {p.rp}" onclose={cancel} width={440}>
     <p>Choose the passkey to use.</p>
     <ul>{#each p.options as o}{@const a = store.acc(o.acc)}{@const i = store.itemById.get(`${o.acc}:${o.item}`)}<li><button class="row" disabled={sent} onclick={() => use({ acc: o.acc, item: o.item })}><KeyRound size={18} /><span class="tx"><b class="cut">{i?.name || o.user || 'Untitled'}</b><span class="mut cut">{[o.user || 'No username', a?.name].filter(Boolean).join(', ')}</span></span></button></li>{/each}</ul>
     {#snippet footer()}<button class="btn" onclick={cancel}>Cancel</button>{/snippet}
   </Modal>
 {:else if p.stage === 'save' && acc}
-  <Modal title="Save a passkey for {p.rp}" onclose={cancel} width={480}>
+  <Modal firm title="Save a passkey for {p.rp}" onclose={cancel} width={480}>
     <p>{#if p.user}For <b>{p.user}</b>.{' '}{/if}Choose the login to keep it in.</p>
     {#if accounts.length > 1}<label class="f"><span>Vault</span><select value={acc.id} onchange={(e) => { chosen = e.currentTarget.value; item = '' }}>{#each accounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}
     <input placeholder="Find another login" aria-label="Find another login" bind:value={q} oninput={() => (item = '')} />

@@ -29,7 +29,7 @@
     {#snippet footer()}<button class="btn" onclick={deny}>Deny</button><button class="btn primary" disabled={sent} onclick={allow}>{sent ? 'Confirm in Windows Hello…' : 'Connect'}</button>{/snippet}
   </Modal>
 {:else if p.stage === 'allow'}
-  <Modal {title} onclose={deny} width={520}>
+  <Modal {title} onclose={deny} width={760}>
     {#if p.vm && p.kind !== 'request' && p.kind !== 'connect'}<p>{p.once ? `This hands ${p.keys.length === 1 ? 'the key' : 'the keys'} straight to whoever ran it in ${p.vm}. Only allow it if you just typed this yourself.` : `This program in the virtual machine ${p.vm} will get ${p.keys.length === 1 ? 'the key' : 'the keys'}.`}</p><p class="err">This PC can't check what {p.vm} really runs. Only allow this if you expect it.</p><pre>{p.target}</pre>
     {:else if p.kind === 'request'}<p>The key will be sent to <b>{host}</b>. {who} gets the answer, not the key.</p><pre>{p.detail}</pre>
     {:else if p.kind === 'connect'}<p>The key will be sent to the MCP server at <b>{host}</b> with every request {who} makes to it.</p><pre>{p.target}</pre>
@@ -37,7 +37,7 @@
     {:else if p.kind === 'fnox' && p.once}<p class="err">This hands {p.keys.length === 1 ? 'the key' : 'the keys'} straight to whoever ran it. Only allow it if you just typed this yourself.</p><pre>{p.target}</pre>
     {:else if p.kind === 'fnox' && !p.detail}<p>fnox will start this program for {who}. The program gets {p.keys.length === 1 ? 'the key' : 'the keys'} and can do anything with {p.keys.length === 1 ? 'it' : 'them'}. {who} sees the output with {p.keys.length === 1 ? 'the key' : 'the keys'} hidden.</p><pre>{p.target}</pre>
     {:else}<p>This program will get the key, and can do anything with it. Only allow a program you trust.</p><pre>{p.target}</pre>{/if}
-    <dl>{#each p.keys as k}{@const i = store.itemById.get(`${k.acc}:${k.item}`)}<div><dt class="cut">{i?.name ?? 'Item'}</dt><dd class="mut cut">{[k.field === 'totp' ? 'one-time code' : k.field, k.name && `as ${k.name}`, store.acc(k.acc)?.name].filter(Boolean).join(', ')}</dd></div>{/each}</dl>
+    <dl>{#each p.keys as k}{@const i = store.itemById.get(`${k.acc}:${k.item}`)}<div><dt>{i?.name ?? 'Item'}</dt><dd class="mut">{[k.field === 'totp' ? 'one-time code' : k.field, k.name && `as ${k.name}`, store.acc(k.acc)?.name].filter(Boolean).join(', ')}</dd></div>{/each}</dl>
     {#if p.open}<p class="err">This address isn't encrypted. Others on the network could read the key.</p>{/if}
     {#if !p.once}<fieldset><legend>Allow this</legend>
       <label><input type="radio" value="once" bind:group={how} />Just this once</label>
@@ -48,7 +48,7 @@
   </Modal>
 {/if}
 <style>
-  p { max-width: 65ch; } pre { margin: 0; padding: 10px 12px; background: var(--bar); border: 1px solid var(--line); border-radius: 6px; font: 13px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 170px; overflow: auto; }
-  dl { margin: 0; border-block: 1px solid var(--line); } dl div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; } dl div + div { border-top: 1px solid var(--line); } dt { font-weight: 600; min-width: 0; } dd { margin: 0; min-width: 0; }
+  p { max-width: 65ch; } pre { margin: 0; padding: 10px 12px; background: var(--bar); border: 1px solid var(--line); border-radius: 6px; font: 13px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; }
+  dl { margin: 0; border-block: 1px solid var(--line); } dl div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; } dl div + div { border-top: 1px solid var(--line); } dt { font-weight: 600; } dd { margin: 0; text-align: right; } dt, dd { min-width: 0; overflow-wrap: anywhere; }
   fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 2px; } legend { font-weight: 600; padding: 0 0 4px; } label { display: flex; align-items: center; gap: 10px; min-height: 30px; } input { width: 15px; height: 15px; accent-color: var(--act); }
 </style>

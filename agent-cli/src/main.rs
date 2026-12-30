@@ -209,7 +209,8 @@ fn pair(s: &str, by: char, what: &str) -> Res<(String, Value)> {
 fn setup() -> Res<i32> {
     use std::{fs, path::PathBuf};
     let v = |k| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let dir = v("FNOX_CONFIG_DIR").or(v("USERPROFILE").map(|h| h.join(".config").join("fnox"))).ok_or("Your user folder was not found.")?;
+    // the same places, in the same order, as fnox itself looks on Windows
+    let dir = v("FNOX_CONFIG_DIR").or(v("XDG_CONFIG_HOME").or(v("USERPROFILE").map(|h| h.join("AppData").join("Local"))).map(|d| d.join("fnox"))).ok_or("Your user folder was not found.")?;
     let file = dir.join("config.toml");
     let here = std::env::current_exe().map_err(|e| e.to_string())?.parent().unwrap().to_path_buf();
     if !here.join("provider.lua").is_file() { return Err("provider.lua is missing beside this program.".into()) }

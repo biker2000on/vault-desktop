@@ -47,7 +47,14 @@ srv.listen(0, '127.0.0.1', async () => {
       fs.mkdirSync(conf); fs.writeFileSync(path.join(conf, 'config.toml'), '[providers.mine]\ntype = "plain"\n'); fs.copyFileSync('agent-cli/provider.lua', 'agent-cli/target/debug/provider.lua')
       for (let n = 0; n < 2; n++) eq((await start(exe, ['fnox-setup'])).code, 0); const s = fs.readFileSync(path.join(conf, 'config.toml'), 'utf8'); eq([s.match(/vault-desktop\]/g).length, s.includes('daemon_cache = false'), s.includes('providers.mine')], [1, true, true])
       const x = await start(fnox, ['provider', 'test', 'vault-desktop']); eq([x.code, x.err.includes('error')], [0, false]) })
+    await t('without a folder of its own, the setup lands where fnox looks', async () => {
+      const bare = { ...env, XDG_CONFIG_HOME: path.join(dir, 'xdg') }; delete bare.FNOX_CONFIG_DIR; eq((await start(exe, ['fnox-setup'], { env: bare })).code, 0); eq((await start(fnox, ['provider', 'list'], { env: bare })).out.includes('vault-desktop'), true)
+      const plain = { ...bare, USERPROFILE: path.join(dir, 'user') }; delete plain.XDG_CONFIG_HOME; eq((await start(exe, ['fnox-setup'], { env: plain })).code, 0); eq(fs.existsSync(path.join(dir, 'user', 'AppData', 'Local', 'fnox', 'config.toml')), true) })
     toml(good)
+    await t('the question never scrolls sideways, however long the names', async () => {
+      const r = agent(['fnox', '--', ...show, 'C:/' + 'long-folder-name/'.repeat(12)]); await btn('Allow').waitFor({ timeout: 12000 })
+      const at = (w) => p.evaluate((w) => { const d = document.querySelector('dialog'), b = d.querySelector('.body'); d.querySelector('dt').textContent = 'RADARR_API_KEY (imdb-import-lists) '.repeat(w); d.querySelector('dd').textContent = 'password, as A_RATHER_LONG_VARIABLE_NAME_FOR_A_KEY, Personal'; return [b.scrollWidth <= b.clientWidth, d.offsetWidth] }, w)
+      eq(await at(1), [true, 760]); await p.screenshot({ path: out + 'wide.png' }); eq(await at(6), [true, 760]); await btn('Deny').click(); await r; await none() })
     await t('a person runs a command: asked with the exact command and folder, then it has the key', async () => {
       const r = person(['exec', '--no-redact', '--', ...show]); await has(/Let fnox use Item keyed\?/); const shown = await p.locator('dialog pre').innerText(); yes(shown.includes('exec --no-redact -- node -p') && shown.includes('in ' + work), 'shown: ' + shown); await allow('Until the vault locks', 'person'); const x = await r; eq([x.code, x.out.trim()], [0, `${KEY} hi ${Buffer.from(KEY).toString('base64')}`]) })
     await t('the same command is not asked about again, another one is', async () => {

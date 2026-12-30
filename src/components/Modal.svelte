@@ -18,7 +18,7 @@
   .in { display: flex; flex-direction: column; max-height: calc(100vh - 80px); }
   header { display: flex; align-items: flex-start; gap: 12px; padding: 18px 16px 10px 22px; }
   h2 { font-size: 19px; flex: 1; padding-top: 3px; overflow-wrap: anywhere; }
-  .body { padding: 2px 22px 20px; overflow: auto; display: grid; gap: 14px; }
+  .body { padding: 2px 22px 20px; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .body.bare { padding: 0; display: block; overflow: hidden; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }
   footer { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--line); background: var(--bar); border-radius: 0 0 10px 10px; }
 </style>

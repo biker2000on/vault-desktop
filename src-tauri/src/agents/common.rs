@@ -108,7 +108,7 @@ pub fn ancestors(mut pid: u32) -> Vec<(u32, String)> {
 }
 /// The program that started `vault-agent`, for the person to recognise. Shells in between say nothing useful.
 pub fn caller(up: &[(u32, String)]) -> String {
-    let dull = ["vault-agent", "cmd", "powershell", "pwsh", "bash", "sh", "conhost"];
+    let dull = ["vault-agent", "cmd", "powershell", "pwsh", "bash", "sh", "conhost", "timeout", "env", "nohup"];
     up.iter().find(|p| !dull.contains(&p.1.as_str())).or(up.iter().find(|p| p.1 != "vault-agent")).map_or("A program".into(), |p| p.1.clone())
 }
 

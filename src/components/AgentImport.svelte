@@ -20,7 +20,7 @@
   function change() { sent = true; void live.agentAnswer(p.id, 'once') }
 </script>
 {#if p.kind === 'import'}
-  <Modal title="Save {s(take.length, 'key')} to your vault?" onclose={deny} width={560}>
+  <Modal title="Save {s(take.length, 'key')} to your vault?" onclose={deny} width={680}>
     <p>{who} found {p.entries.length === 1 ? 'this key' : 'these keys'} in a file. {who} sees the {p.entries.length === 1 ? 'name' : 'names'}, not what {p.entries.length === 1 ? 'it holds' : 'they hold'}. The file stays as it is.</p>
     <pre>{p.target}</pre>
     <div class="list">{#each p.entries as e, n}<label><input type="checkbox" checked={!off.includes(n)} onchange={() => (off = off.includes(n) ? off.filter((x) => x !== n) : [...off, n])} /><span class="tx"><b class="cut">{e.title}</b><span class="mut cut">{e.name}</span></span></label>{/each}</div>
@@ -30,7 +30,7 @@
     {#snippet footer()}<button class="btn" onclick={deny}>Don't save</button><button class="btn primary" disabled={sent || !home || !take.length} onclick={save}>{sent ? 'Confirm in Windows Hello…' : `Save ${s(take.length, 'key')}`}</button>{/snippet}
   </Modal>
 {:else}
-  <Modal title={env ? `Let fnox take ${s(p.entries.length, 'key')} from your vault?` : `Take keys for ${s(p.entries.length, 'MCP server')} from your vault?`} onclose={deny} width={560}>
+  <Modal title={env ? `Let fnox take ${s(p.entries.length, 'key')} from your vault?` : `Take keys for ${s(p.entries.length, 'MCP server')} from your vault?`} onclose={deny} width={680}>
     <p>{env ? `${who} wants to list these keys in a fnox settings file. It says where each key is in your vault, not what it holds. Your .env file stays as it is.` : `${who} wants to change your MCP settings so the keys are no longer in the file. A copy of the file is kept.`}</p>
     <pre>{p.target}</pre>
     <div class="list">{#each p.entries as e}<div class="row"><span class="tx"><b class="cut">{e.name}</b>{#if e.title}<span class="mut cut">Only in {e.title}</span>{/if}</span></div>{/each}</div>
@@ -40,5 +40,5 @@
 {/if}
 <style>
   p { max-width: 65ch; } pre { margin: 0; padding: 10px 12px; background: var(--bar); border: 1px solid var(--line); border-radius: 6px; font: 13px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .list { max-height: 280px; overflow: auto; border-block: 1px solid var(--line); } .list label, .row { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 0; } .list > * + * { border-top: 1px solid var(--line); } .tx { display: grid; min-width: 0; flex: 1; } input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--act); flex: none; }
+  .list { max-height: 280px; overflow: auto; border-block: 1px solid var(--line); } .list label, .row { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 0; } .list > * + * { border-top: 1px solid var(--line); } .tx { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; flex: 1; } input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--act); flex: none; }
 </style>

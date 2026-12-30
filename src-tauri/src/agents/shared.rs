@@ -10,6 +10,20 @@ const INTRO: &str = "Vault Desktop keeps this note so all your computers share t
 /// Bitwarden refuses notes that are longer than 10,000 characters once encrypted.
 const LONGEST: usize = 7000;
 type List = BTreeSet<(String, String)>;
+/// How much the person wants to be asked about something they share. It is kept in the note and only ever read from there,
+/// because agents can't see the note, while any program could change a file on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Asks, and confirms with Windows Hello.
+    Hello,
+    /// Asks, and a click is enough.
+    Click,
+    /// Doesn't ask.
+    Quiet,
+}
+const MODES: [(&str, Mode); 3] = [("ask-hello", Mode::Hello), ("ask-click", Mode::Click), ("no-asking", Mode::Quiet)];
+type Modes = std::collections::BTreeMap<(String, String), Mode>;
 
 /// Our own note. Never one from an organization, because others could write it.
 pub(super) fn is_note(i: &Item) -> bool {
@@ -18,8 +32,44 @@ pub(super) fn is_note(i: &Item) -> bool {
 fn read(text: &str) -> List {
     text.lines().filter_map(|l| l.trim().split_once(' ')).filter(|(k, id)| ["folder", "col", "item"].contains(k) && !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).map(|(k, id)| (k.into(), id.into())).collect()
 }
-fn write(l: &List) -> String {
-    INTRO.to_string() + &l.iter().map(|(k, id)| format!("{k} {id}\n")).collect::<String>()
+/// Older versions skip these lines, and leave them out when they save, which goes back to asking.
+fn modes(text: &str) -> Modes {
+    text.lines().filter_map(|l| {
+        let (word, rest) = l.trim().split_once(' ')?;
+        let m = MODES.iter().find(|m| m.0 == word)?.1;
+        Some((read(rest).into_iter().next()?, m))
+    }).collect()
+}
+fn write(l: &List, m: &Modes) -> String {
+    let how: String = m.iter().filter(|x| l.contains(x.0)).map(|((k, id), m)| format!("{} {k} {id}\n", MODES.iter().find(|x| x.1 == *m).unwrap().0)).collect();
+    INTRO.to_string() + &l.iter().map(|(k, id)| format!("{k} {id}\n")).collect::<String>() + &if how.is_empty() { how } else { format!("\nHow to ask:\n{how}") }
+}
+fn note(v: &Vault) -> Option<&Item> {
+    v.items.iter().filter(|i| i.deleted.is_none() && is_note(i)).min_by(|a, b| a.id.cmp(&b.id))
+}
+/// What was chosen closest to it: for the item itself, else for the nearest folder above it. In doubt, the one that asks more.
+fn nearest(found: impl Iterator<Item = (usize, Mode)>) -> Mode {
+    found.fold(None, |a: Option<(usize, Mode)>, b| match a { Some(a) if a.0 > b.0 || (a.0 == b.0 && a.1 <= b.1) => Some(a), _ => Some(b) }).map_or(Mode::Hello, |x| x.1)
+}
+fn above<'a>(v: &'a Vault, places: &'a [Side], m: &'a Modes, acc: &'a str, at: Vec<&'a str>) -> impl Iterator<Item = (usize, Mode)> + 'a {
+    places.iter().filter(move |s| s.acc == acc && s.kind != "item").filter_map(move |s| {
+        let mode = *m.get(&(s.kind.clone(), s.place.clone()))?;
+        let top = v.places.iter().find(|p| p.id == s.place && p.kind == s.kind)?;
+        v.places.iter().any(|p| at.contains(&p.id.as_str()) && p.kind == top.kind && p.owner == top.owner && within(&p.path, &top.path)).then_some((top.path.len(), mode))
+    })
+}
+/// How to ask about one item.
+pub(super) fn mode_of(v: &Vault, acc: &str, places: &[Side], item: &str) -> Mode {
+    let m = note(v).map(|n| modes(n.personal_note().unwrap_or_default())).unwrap_or_default();
+    let Some(i) = v.items.iter().find(|i| i.id == item) else { return Mode::Hello };
+    let own = places.iter().any(|s| s.acc == acc && s.kind == "item" && s.place == item).then(|| m.get(&("item".into(), item.into())).map(|m| (usize::MAX, *m))).flatten();
+    nearest(own.into_iter().chain(above(v, places, &m, acc, i.folder.iter().chain(&i.cols).map(|s| s.as_str()).collect())))
+}
+/// How to ask about something on the list, for the settings.
+fn mode_for(v: &Vault, places: &[Side], s: &Side) -> Mode {
+    if s.kind == "item" { return mode_of(v, &s.acc, places, &s.place) }
+    let m = note(v).map(|n| modes(n.personal_note().unwrap_or_default())).unwrap_or_default();
+    let r = nearest(above(v, places, &m, &s.acc, vec![s.place.as_str()])); r
 }
 /// What this computer changed since `base`, done to what the vault has now.
 fn merge(base: &List, here: &List, vault: &List) -> List {
@@ -27,6 +77,40 @@ fn merge(base: &List, here: &List, vault: &List) -> List {
 }
 
 impl Agents {
+    /// The list with how to ask about each. Nothing for a locked vault.
+    pub(super) fn how(&self, core: &Arc<Core>) -> Vec<Value> {
+        let places = self.saved.lock().unwrap().places.clone();
+        places.iter().map(|s| { let m = core.peek(&s.acc, |v| Ok(mode_for(v, &places, s))).ok(); json!({ "acc": s.acc, "kind": s.kind, "place": s.place, "ask": m }) }).collect()
+    }
+    /// Changes how to ask. Asking less takes Windows Hello, so that an agent can't do it.
+    pub fn ask(&self, core: &Arc<Core>, side: &Side, to: Mode) -> Result<()> {
+        let places = self.saved.lock().unwrap().places.clone();
+        if !places.contains(side) { return Err("That isn't shared with agents.".into()) }
+        if !core.writable().contains(&side.acc) { return Err("This vault is read-only here, so this can't be changed. Open it with rbw first.".into()) }
+        let from = core.peek(&side.acc, |v| Ok(mode_for(v, &places, side)))?;
+        if to > from && !hello(*self.hwnd.lock().unwrap(), if to == Mode::Quiet { "Let agents use these keys without asking you" } else { "Let agents use these keys with one click from you" })? {
+            return Err("You didn't confirm this with Windows Hello, so nothing changed.".into());
+        }
+        let key = (side.kind.clone(), side.place.clone());
+        // it may have been shared a moment ago, and still be on its way to Bitwarden
+        for _ in 0..25 {
+            if core.peek(&side.acc, |v| Ok(note(v).is_some_and(|i| read(i.personal_note().unwrap_or_default()).contains(&key))))? { break }
+            thread::sleep(Duration::from_millis(200));
+        }
+        let op = core.peek(&side.acc, |v| {
+            let i = note(v).filter(|i| read(i.personal_note().unwrap_or_default()).contains(&key)).ok_or("This list isn't saved in Bitwarden yet. Sync, then try again.")?;
+            let text = i.personal_note().unwrap_or_default();
+            let mut m = modes(text);
+            m.insert(key.clone(), to);
+            let text = write(&read(text), &m);
+            if text.len() > LONGEST { return Err("The list is too long to save in Bitwarden. Share folders instead of single items.".into()) }
+            let (folder, fav) = i.place();
+            Ok(json!({ "op": "edit", "id": i.id, "revision": i.rev, "set": { "/notes": text }, "history": [], "folder": folder, "favorite": fav }))
+        })?;
+        let c = core.change(&side.acc, &json!([op]))?;
+        core.tell(crate::News { text: None, acc: Some(side.acc.clone()), vault: Some(c.vault), pair: true });
+        c.error.map_or(Ok(()), Err)
+    }
     pub(super) fn follow(&self, core: &Arc<Core>) {
         let (tx, rx) = mpsc::channel::<String>();
         *self.opened.lock().unwrap() = Some(tx);
@@ -43,7 +127,7 @@ impl Agents {
     fn meet(&self, core: &Arc<Core>, acc: &str) {
         // a refused save also reads the vault again, and must not be tried again at once, over and over
         if self.skip.lock().unwrap().remove(acc) { return }
-        let Ok(note) = core.peek(acc, |v| Ok(v.items.iter().filter(|i| i.deleted.is_none() && is_note(i)).min_by(|a, b| a.id.cmp(&b.id)).map(|i| (i.id.clone(), i.rev.clone(), i.place(), read(i.personal_note().unwrap_or_default()))))) else { return };
+        let Ok(note) = core.peek(acc, |v| Ok(note(v).map(|i| (i.id.clone(), i.rev.clone(), i.place(), read(i.personal_note().unwrap_or_default()), modes(i.personal_note().unwrap_or_default()))))) else { return };
         let vault = note.as_ref().map(|n| n.3.clone()).unwrap_or_default();
         let (all, changed) = {
             let mut s = self.saved.lock().unwrap();
@@ -65,11 +149,11 @@ impl Agents {
         if all == vault { if self.unsaved.lock().unwrap().remove(acc).is_some() { tell(None) } return }
         let r = (|| {
             if !core.writable().contains(&acc.to_string()) { return Err("This vault is read-only here, so the list stays on this computer.".to_string()) }
-            let text = write(&all);
+            let text = write(&all, &note.as_ref().map(|n| n.4.clone()).unwrap_or_default());
             if text.len() > LONGEST { return Err("The list is too long to save in Bitwarden. Share folders instead of single items.".into()) }
             let op = match &note {
                 None => json!({ "op": "create", "ref": "0", "folder": null, "org": null, "cols": [], "item": { "type": 2, "name": NOTE, "notes": text, "secureNote": { "type": 0 } } }),
-                Some((id, rev, (folder, fav), _)) => json!({ "op": "edit", "id": id, "revision": rev, "set": { "/notes": text }, "history": [], "folder": folder, "favorite": fav }),
+                Some((id, rev, (folder, fav), _, _)) => json!({ "op": "edit", "id": id, "revision": rev, "set": { "/notes": text }, "history": [], "folder": folder, "favorite": fav }),
             };
             let c = core.change(acc, &json!([op]))?;
             if c.error.is_some() { self.skip.lock().unwrap().insert(acc.into()); }
@@ -100,9 +184,22 @@ mod tests {
         assert_eq!(merge(&l(""), &l(""), &l("a")), l("a"));
     }
     #[test]
+    fn the_closest_choice_counts_and_asking_wins_a_tie() {
+        use Mode::*;
+        assert_eq!(nearest([].into_iter()), Hello);
+        assert_eq!(nearest([(3, Quiet)].into_iter()), Quiet);
+        for x in [vec![(3, Quiet), (9, Click)], vec![(9, Click), (3, Quiet)], vec![(9, Quiet), (9, Click)], vec![(9, Click), (9, Quiet)]] { assert_eq!(nearest(x.into_iter()), Click) }
+        assert_eq!(nearest([(3, Quiet), (usize::MAX, Hello)].into_iter()), Hello);
+    }
+    #[test]
     fn the_note_holds_the_list_and_ignores_the_rest() {
         let a: List = [("folder", "1-a"), ("item", "2"), ("col", "3")].map(|x| (x.0.to_string(), x.1.to_string())).into();
-        assert_eq!(read(&write(&a)), a);
+        assert_eq!(read(&write(&a, &Modes::new())), a);
+        let m: Modes = [(("folder".to_string(), "1-a".to_string()), Mode::Quiet), (("item".to_string(), "2".to_string()), Mode::Hello), (("item".to_string(), "gone".to_string()), Mode::Quiet)].into();
+        let t = write(&a, &m);
+        assert_eq!(read(&t), a);
+        assert_eq!(modes(&t), m.into_iter().filter(|x| x.0.1 != "gone").collect());
+        assert_eq!(modes("no-asking everything\nno-asking item ../x\nno-asking\nquiet item 2"), Modes::new());
         assert_eq!(read("item\nitem a b\nitem ../x\nrule 5\n  item 7\r\n"), [("item".to_string(), "7".to_string())].into());
     }
 }

@@ -24,13 +24,15 @@ export interface PairSide { acc: string; kind: 'folder' | 'col'; place: string }
 type AgentUse = 'request' | 'connect' | 'run' | 'login' | 'import' | 'switch' | 'fnox' | 'browser'
 export interface AgentKey { acc: string; item: string; field: string; name: string }
 /** An agent that waits for a person: to unlock a vault, or to allow something. */
-export interface AgentPrompt { id: string; stage: 'unlock' | 'allow'; who: string; /** The virtual machine it comes from, or nothing. */ vm: string; kind: AgentUse; target: string; detail: string; open: boolean; once: boolean; accounts: string[]; keys: AgentKey[]; entries: { name: string; title: string }[] }
-export interface AgentEvent { at: number; who: string; kind: AgentUse; target: string; keys: AgentKey[]; how: 'allowed' | 'rule' | 'declined' }
+export interface AgentPrompt { id: string; stage: 'unlock' | 'allow'; who: string; /** The virtual machine it comes from, or nothing. */ vm: string; kind: AgentUse; target: string; detail: string; open: boolean; once: boolean; /** Windows Hello confirms the answer. */ hello: boolean; accounts: string[]; keys: AgentKey[]; entries: { name: string; title: string }[] }
+export interface AgentEvent { at: number; who: string; kind: AgentUse; target: string; keys: AgentKey[]; how: 'allowed' | 'rule' | 'quiet' | 'declined' }
 /** What agents may use: a place with all that's in it, or one item. */
 export interface AgentSide { acc: string; kind: 'folder' | 'col' | 'item'; place: string }
+/** How to ask before agents use it. */
+export type AgentAsk = 'hello' | 'click' | 'quiet'
 /** A paired virtual machine, and what it may use out of what agents may. */
 export interface AgentVm { id: string; name: string; at: number; places: AgentSide[] }
-export interface AgentState { vms: AgentVm[]; pairing: { code: string; name: string; left: number } | null; on: boolean; places: AgentSide[]; unsaved: Record<string, string>; program: string; moved: boolean; log: AgentEvent[]; rules: { vm: string | null; id: string; kind: AgentUse; target: string; keys: AgentKey[]; at: number }[]; live: { id: string; kind: AgentUse; who: string; target: string; keys: AgentKey[]; at: number }[] }
+export interface AgentState { vms: AgentVm[]; pairing: { code: string; name: string; left: number } | null; on: boolean; /** `ask` is null while the vault is locked. */ places: (AgentSide & { ask: AgentAsk | null })[]; unsaved: Record<string, string>; program: string; moved: boolean; log: AgentEvent[]; rules: { vm: string | null; id: string; kind: AgentUse; target: string; keys: AgentKey[]; at: number }[]; live: { id: string; kind: AgentUse; who: string; target: string; keys: AgentKey[]; at: number }[] }
 export interface Pair { id: string; sides: [PairSide, PairSide]; items: number; last: number; problem: string | null; waiting: number }
 type Two = [number, number]
 /** In every pair of numbers, the first is what arrives in the first side. */
@@ -153,6 +155,7 @@ export const live = {
   agentsSet: (on: boolean) => invoke<void>('agents_set', { on }),
   /** Lets agents use a folder or collection and everything below it, or one item, or stops that. */
   agentsShare: (side: AgentSide, on: boolean) => invoke<void>('agents_share', { side, on }),
+  agentsAsk: ({ acc, kind, place }: AgentSide, ask: AgentAsk) => invoke<void>('agents_ask', { side: { acc, kind, place }, ask }),
   agentsDropRule: (id: string) => invoke<void>('agents_drop_rule', { id }),
   agentsStop: (id: string) => invoke<void>('agents_stop', { id }),
   vmPair: (name: string) => invoke<void>('vm_pair', { name }),

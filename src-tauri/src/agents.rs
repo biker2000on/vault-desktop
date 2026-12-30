@@ -37,7 +37,7 @@ mod keys;
 pub mod link;
 pub mod net;
 mod run;
-mod shared;
+pub mod shared;
 pub mod vm;
 mod web;
 
@@ -122,6 +122,8 @@ pub struct Prompt {
     open: bool,
     /// It can only be allowed for this one time.
     once: bool,
+    /// Windows Hello confirms the answer.
+    hello: bool,
     accounts: Vec<String>,
     keys: Vec<Key>,
     /// What an import would save, or the servers a switch would change.
@@ -156,7 +158,7 @@ struct Event {
     kind: String,
     target: String,
     keys: Vec<Key>,
-    /// `allowed`, `rule`, `declined`
+    /// `allowed`, `rule`, `quiet`, `declined`
     how: String,
 }
 type Show = Box<dyn Fn(Option<&Prompt>, bool) + Send + Sync>;
@@ -256,6 +258,8 @@ struct Use {
     detail: String,
     open: bool,
     once: bool,
+    /// A click is enough.
+    click: bool,
     keys: Vec<Key>,
     entries: Vec<keys::Entry>,
 }
@@ -284,7 +288,7 @@ impl Call<'_> {
     }
     fn wait(&self, stage: &'static str, u: &Use, accounts: Vec<String>, raise: bool) -> Result<String> {
         let g = self.agents();
-        let p = Prompt { id: random(), stage, who: self.who.clone(), vm: self.vm.map(|v| v.name.clone()).unwrap_or_default(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, once: u.once, accounts, keys: u.keys.clone(), entries: u.entries.clone() };
+        let p = Prompt { id: random(), stage, who: self.who.clone(), vm: self.vm.map(|v| v.name.clone()).unwrap_or_default(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, once: u.once, hello: !u.click, accounts, keys: u.keys.clone(), entries: u.entries.clone() };
         *g.now.lock().unwrap() = Now { prompt: Some(p.clone()), answer: None, cancelled: false };
         g.tell_window(Some(&p), raise);
         let end = Instant::now() + PATIENCE;
@@ -361,9 +365,18 @@ impl Call<'_> {
             g.note(self, u, "rule");
             return Ok(values);
         }
+        // printing a key hands it over, so that is always asked and confirmed
+        let places = self.places();
+        let mode = if u.once { shared::Mode::Hello } else { u.keys.iter().map(|k| self.core.peek(&k.acc, |v| Ok(shared::mode_of(v, &k.acc, &places, &k.item)))).collect::<Result<Vec<_>>>()?.into_iter().min().unwrap_or(shared::Mode::Hello) };
+        // this PC can't check what a machine runs, so there it still asks
+        if mode == shared::Mode::Quiet && self.vm.is_none() {
+            g.note(self, u, "quiet");
+            return Ok(values);
+        }
+        u.click = mode > shared::Mode::Hello;
         let how = self.wait("allow", u, vec![], !*asked).inspect_err(|_| { *asked = true; g.note(self, u, "declined") })?;
         *asked = true;
-        if !hello(*g.hwnd.lock().unwrap(), &format!("Let {} use a key from your vault", self.who))? {
+        if !u.click && !hello(*g.hwnd.lock().unwrap(), &format!("Let {} use a key from your vault", self.who))? {
             g.note(self, u, "declined");
             return Err("The person did not confirm this with Windows Hello.".into());
         }
@@ -459,14 +472,15 @@ impl Agents {
     fn tell_window(&self, p: Option<&Prompt>, front: bool) {
         if let Some(f) = self.show.lock().unwrap().as_ref() { f(p, front) }
     }
-    pub fn state(&self) -> Value {
+    pub fn state(&self, core: &Arc<Core>) -> Value {
+        let how = self.how(core);
         let s = self.saved.lock().unwrap();
         let rules: Vec<Value> = s.rules.iter().map(|r| json!({ "id": r.id, "kind": r.kind, "target": r.target, "keys": r.keys, "at": r.at, "vm": s.vms.iter().find(|v| v.id == r.vm).map(|v| &v.name) })).collect();
         let mut live: Vec<Value> = self.live.lock().unwrap().iter().map(|(id, l)| json!({ "id": id, "kind": l.kind, "who": l.who, "target": l.target, "keys": l.keys, "at": l.at })).collect();
         live.sort_by_key(|l| l["at"].as_u64());
         let log: Vec<Event> = self.log.lock().unwrap().iter().rev().take(60).cloned().collect();
         let (vms, pairing) = self.vm_state(&s);
-        json!({ "vms": vms, "pairing": pairing, "on": s.on, "places": s.places, "rules": rules, "live": live, "log": log, "program": self.helper, "moved": self.moved.load(std::sync::atomic::Ordering::Relaxed), "unsaved": *self.unsaved.lock().unwrap() })
+        json!({ "vms": vms, "pairing": pairing, "on": s.on, "places": how, "rules": rules, "live": live, "log": log, "program": self.helper, "moved": self.moved.load(std::sync::atomic::Ordering::Relaxed), "unsaved": *self.unsaved.lock().unwrap() })
     }
     pub fn set(&self, core: &Arc<Core>, on: bool) -> Result<()> {
         if on && !self.helper.is_file() { return Err("The agent folder is missing beside the app.".into()) }

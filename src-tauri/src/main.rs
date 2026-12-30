@@ -533,7 +533,7 @@ async fn pair_remove(app: App<'_>, id: String) -> Result<()> {
 /// What agents may do, what they are doing, and what they did.
 #[tauri::command]
 fn agents_state(app: App<'_>) -> serde_json::Value {
-    app.agents.state()
+    app.agents.state(&app)
 }
 #[tauri::command]
 fn agents_set(app: App<'_>, on: bool) -> Result<()> {
@@ -542,6 +542,11 @@ fn agents_set(app: App<'_>, on: bool) -> Result<()> {
 #[tauri::command]
 fn agents_share(app: App<'_>, side: pairs::Side, on: bool) -> Result<()> {
     app.agents.share(side, on)
+}
+/// How to ask before agents use something that is shared with them.
+#[tauri::command]
+async fn agents_ask(app: App<'_>, side: pairs::Side, ask: agents::shared::Mode) -> Result<()> {
+    slow(&app, move |c| c.agents.ask(&c, &side, ask)).await
 }
 #[tauri::command]
 fn agents_drop_rule(app: App<'_>, id: String) -> Result<()> {
@@ -670,7 +675,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![typing::type_at_click, typing::typer_state, typing::typer_set, hello::hello_state, hello::hello_set, hello::hello_unlock, quick::quick_set, quick::quick_show, quick::quick_hide, quick::quick_list, quick::quick_do, quick::quick_unlock, update::update_check, dupes::dupes_find, dupes::dupes_merge, dupes::dupes_picked, dupes::passkey_drop, boot, add_account, remove_account, unlock, answer, cancel, sync, change, save_item, transfer, set_engine, lock, reveal, code, copy_held, copy_secret, passkeys_state, passkeys_set, passkeys_settings, open_website, passkey_prompt, passkey_answer, tray::stay_in_tray, pairs, pair_preview, pair_add, pair_run, pair_remove, agents_state, agents_set, agents_share, agents_drop_rule, agents_stop, agent_prompt, vm_pair, vm_cancel, vm_share, vm_forget, agent_answer, item_open, item_close, files::file_save, files::file_add, files::file_remove, files::send_pick, files::send_save, files::send_text, files::send_copy, startup::starts_with_windows, startup::start_with_windows, health::health_check, health::health_leaks, portable::export_vault, portable::import_read, portable::import_unlock, portable::import_run, portable::import_cancel, alias::alias_make, agents::browser::browser_state, agents::browser::browser_set, agents::browser::browser_forget, agents::browser::browser_folder])
+        .invoke_handler(tauri::generate_handler![typing::type_at_click, typing::typer_state, typing::typer_set, hello::hello_state, hello::hello_set, hello::hello_unlock, quick::quick_set, quick::quick_show, quick::quick_hide, quick::quick_list, quick::quick_do, quick::quick_unlock, update::update_check, dupes::dupes_find, dupes::dupes_merge, dupes::dupes_picked, dupes::passkey_drop, boot, add_account, remove_account, unlock, answer, cancel, sync, change, save_item, transfer, set_engine, lock, reveal, code, copy_held, copy_secret, passkeys_state, passkeys_set, passkeys_settings, open_website, passkey_prompt, passkey_answer, tray::stay_in_tray, pairs, pair_preview, pair_add, pair_run, pair_remove, agents_state, agents_set, agents_share, agents_ask, agents_drop_rule, agents_stop, agent_prompt, vm_pair, vm_cancel, vm_share, vm_forget, agent_answer, item_open, item_close, files::file_save, files::file_add, files::file_remove, files::send_pick, files::send_save, files::send_text, files::send_copy, startup::starts_with_windows, startup::start_with_windows, health::health_check, health::health_leaks, portable::export_vault, portable::import_read, portable::import_unlock, portable::import_run, portable::import_cancel, alias::alias_make, agents::browser::browser_state, agents::browser::browser_set, agents::browser::browser_forget, agents::browser::browser_folder])
         .build(tauri::generate_context!())
         .expect("error while running Vault Desktop")
         .run(|app, e| if let tauri::RunEvent::Exit = e { app.state::<Arc<Core>>().close() });

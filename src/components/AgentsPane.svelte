@@ -9,7 +9,7 @@
   async function act(f: () => Promise<unknown>) { busy = true; error = ''; try { await f() } catch (e) { error = String(e) } finally { busy = false; await store.loadAgents() } }
   const item = (k: AgentKey) => store.itemById.get(`${k.acc}:${k.item}`)?.name ?? (store.acc(k.acc)?.locked ? `Item in ${store.acc(k.acc).name} (locked)` : 'Deleted item')
   const items = (l: AgentKey[]) => [...new Set(l.map(item))].join(', ')
-  const verb = { request: 'Requests to', connect: 'MCP server', run: 'Program', login: 'Sign in to', import: 'Saved from', switch: 'Settings in', fnox: 'Command', browser: 'Browser' }
+  const verb = { request: 'Requests to', connect: 'MCP server', run: 'Program', login: 'Sign in to', import: 'Saved from', switch: 'Settings in', move: 'Moved from', clean: 'Removed from', fnox: 'Command', browser: 'Browser' }
   const first = (s: string) => s.split('\n')[0]
   const since = (at: number) => { const t = ago(at * 1000); return t === 'now' ? 'just now' : `${t} ago` }
   const outcome = (e: AgentEvent) => ({ allowed: 'You allowed it', rule: 'Already allowed', quiet: 'Without asking', declined: 'Not allowed' })[e.how]

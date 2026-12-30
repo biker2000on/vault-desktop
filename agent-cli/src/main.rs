@@ -35,6 +35,12 @@ const HELP: &str = "Uses keys and logins from Vault Desktop without showing them
       Saves keys from such a file to the vault. Without names, those that look secret.
   vault-agent switch FILE NAME=REFERENCE [NAME=REFERENCE ...]
       Makes the MCP servers in a settings file take these keys from the vault. For a .env file, writes a fnox.toml beside it.
+  vault-agent move FILE [FILE ...] [--folder PATH]
+      Moves the keys in many .env files to the vault with one question, and writes a fnox.toml beside each. The files
+      stay as they are. A .json file can hold the list instead: [{ \"file\": \"C:/x/.env\", \"names\": [\"KEY\"], \"folder\": \"Client\" }].
+      Names and folder can be left out. The folder is made inside the shared folder the person picks.
+  vault-agent clean FILE [FILE ...]
+      Takes keys out of such files again, after checking that the vault holds them. Takes the same kind of list.
   vault-agent fnox [--profile NAME] -- COMMAND [ARGUMENTS]
       Runs a command with the keys that fnox.toml in this folder takes from the vault, and hides them in the output.
   vault-agent fnox-setup
@@ -140,6 +146,7 @@ fn join(v: &Value) -> Res<i32> {
 fn tools() -> Value {
     let item = json!({ "type": "string", "description": "Reference from find_secrets, optionally with a field: 123:abc or 123:abc/field name. Without a field, a login gives its password and a note its text." });
     let file = json!({ "type": "string", "description": "Full path of the file." });
+    let files = json!({ "type": "array", "items": { "type": "object", "required": ["file"], "properties": { "file": file, "names": { "type": "array", "items": { "type": "string" }, "description": "Leave out for all that look secret." }, "folder": { "type": "string", "description": "Only for moving: a folder for new items, like a client's name. It is made inside the shared folder the person picks." } } } });
     let mut all = json!([
         { "name": "find_secrets", "description": "Lists the logins, API keys and notes the person has shared with agents: names, usernames, websites and which fields they have. Never returns a secret value.",
           "inputSchema": { "type": "object", "properties": { "query": { "type": "string", "description": "Words to look for in the name, username, website or folder. Leave out to list everything." } } }, "annotations": { "readOnlyHint": true } },
@@ -155,6 +162,10 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "required": ["file"], "properties": { "file": file, "names": { "type": "array", "items": { "type": "string" }, "description": "Names exactly as list_key_names gives them. Leave out for all that look secret." }, "folder": { "type": "string", "description": "Path of a shared folder to suggest, like Agents/MCP." } } } },
         { "name": "switch_mcp_settings", "description": "Changes MCP servers in a settings file so they take their keys from the vault instead of from the file. For a .env file, writes a fnox.toml beside it with references to the keys, and leaves the .env file alone. Import the keys first. Only do this when the person has asked for it. Keeps a copy of the file. Never delete that copy or the keys in other files without asking.",
           "inputSchema": { "type": "object", "required": ["file", "keys"], "properties": { "file": file, "keys": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each key's name as list_key_names gives it, with its reference from import_keys." } } } },
+        { "name": "move_env_files", "description": "Moves the keys of many .env files to the person's vault at once: the person sees one list, confirms once, and a fnox.toml with references is written beside each file. Keys that are in the vault already are used from there. The .env files stay as they are. Use this instead of import_keys when there is more than one file. Look at the names with list_key_names first. Never include payment cards.",
+          "inputSchema": { "type": "object", "required": ["files"], "properties": { "files": files } } },
+        { "name": "remove_moved_keys", "description": "Deletes the lines of keys from .env files, only those that Bitwarden holds at that moment. No copy is kept. The person sees the list and confirms. Only do this when the person has asked for it, and after checking that whatever reads these files works through fnox.",
+          "inputSchema": { "type": "object", "required": ["files"], "properties": { "files": files } }, "annotations": { "destructiveHint": true } },
     ]);
     // the rest works on files and browsers of the host PC
     if guest::linked() { all.as_array_mut().unwrap().retain(|t| t["name"] == "find_secrets" || t["name"] == "http_request") }
@@ -185,7 +196,7 @@ fn mcp() -> Res<i32> {
                 "tools/list" => r["result"] = json!({ "tools": tools() }),
                 "tools/call" => {
                     let mut q = m["params"]["arguments"].as_object().cloned().unwrap_or_default();
-                    let kind = match m["params"]["name"].as_str() { Some("find_secrets") => "find", Some("http_request") => "request", Some("web_login") => "login", Some("list_key_names") => "names", Some("import_keys") => "import", Some("switch_mcp_settings") => "switch", _ => "" };
+                    let kind = match m["params"]["name"].as_str() { Some("find_secrets") => "find", Some("http_request") => "request", Some("web_login") => "login", Some("list_key_names") => "names", Some("import_keys") => "import", Some("switch_mcp_settings") => "switch", Some("move_env_files") => "move", Some("remove_moved_keys") => "clean", _ => "" };
                     q.insert("ask".into(), json!(kind));
                     let (text, bad) = match ask(&Value::Object(q)) { Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_default(), false), Err(e) => (e, true) };
                     r["result"] = json!({ "content": [{ "type": "text", "text": text }], "isError": bad });
@@ -281,6 +292,20 @@ fn go() -> Res<i32> {
             q["names"] = json!(free[1..]);
             // names can hold an equals sign, references can't
             if what == "switch" { q["keys"] = Value::Object(free[1..].iter().map(|x| x.rsplit_once('=').map(|(a, b)| (a.to_string(), json!(b))).ok_or(format!("{x} should look like NAME=REFERENCE."))).collect::<Res<_>>()?) }
+            print(ask(&q)?)
+        }
+        "move" | "clean" => {
+            let full = |f: &str| std::path::absolute(f).map(|p| json!(p)).map_err(|e| e.to_string());
+            let mut files = vec![];
+            for f in &free {
+                if f.to_lowercase().ends_with(".json") {
+                    let t = std::fs::read_to_string(f).map_err(|_| format!("{f} can't be read."))?;
+                    let l: Vec<Value> = serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|_| format!("{f} isn't a list of files."))?;
+                    for mut x in l { x["file"] = full(x["file"].as_str().ok_or(format!("Every entry in {f} needs a file."))?)?; files.push(x) }
+                } else { files.push(json!({ "file": full(f)?, "folder": q["folder"] })) }
+            }
+            if files.is_empty() { return Err("Say which files.".into()) }
+            q["files"] = json!(files);
             print(ask(&q)?)
         }
         "fnox-setup" => setup(),

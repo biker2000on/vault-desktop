@@ -7,9 +7,12 @@ use super::*;
 use crate::vault::wipe;
 use std::ops::Range;
 
+mod bulk;
+
 const MOST: u64 = 16 << 20;
 /// Bitwarden refuses longer values once they are encrypted.
 const LONGEST: usize = 3000;
+const EMPTY: &str = "It is empty.";
 
 /// A key waiting for the person's yes.
 #[derive(Clone, Default, Serialize)]
@@ -24,6 +27,10 @@ pub struct Entry {
     notes: Vec<String>,
     /// An earlier key in the same file that is the same.
     twin: Option<String>,
+    /// For many files at once: which one it is in, the folder a new item goes in, and whether the file is an old copy.
+    file: String,
+    into: String,
+    copy: bool,
 }
 #[derive(Clone, Default, Serialize)]
 pub struct Have {
@@ -63,7 +70,7 @@ struct Found {
 }
 impl Found {
     fn new(name: String, title: String, value: &str, at: Option<(Vec<String>, Spot)>) -> Found {
-        let skip = if value.trim().is_empty() { Some("It is empty.") }
+        let skip = if value.trim().is_empty() { Some(EMPTY) }
             else if value.contains("${") { Some("It points to another variable instead of holding a key.") }
             else if value.len() > LONGEST { Some("It is too long for Bitwarden.") }
             else { None };
@@ -72,7 +79,10 @@ impl Found {
     fn likely(&self) -> bool {
         let n = self.name.rsplit('/').next().unwrap_or_default().to_lowercase();
         let v = &self.value;
-        self.skip.is_none() && (["key", "token", "secret", "passw", "pwd", "credential", "auth", "dsn"].iter().any(|w| n.contains(w)) || n.ends_with("_pat") || v.split_once("://").is_some_and(|x| x.1.split('/').next().is_some_and(|h| h.contains('@'))))
+        // names like KEYCLOAK_URL or AUTH_CLIENT_ID say where or who, not how to get in
+        let plain = ["_url", "_uri", "_realm", "_client_id", "_username", "_user", "_host", "_server", "_provider", "_issuer", "_scope"].iter().any(|w| n.ends_with(w));
+        let word = n.split(|c: char| !c.is_alphabetic()).any(|w| ["pass", "pat", "pwd"].contains(&w));
+        self.skip.is_none() && (!plain && (word || ["key", "token", "secret", "passw", "pwd", "credential", "auth", "dsn"].iter().any(|w| n.contains(w))) || v.split_once("://").is_some_and(|x| x.1.split('/').next().is_some_and(|h| h.contains('@'))))
     }
 }
 fn secretish(flag: &str) -> bool {
@@ -83,6 +93,12 @@ fn secretish(flag: &str) -> bool {
 /// A `.env` file, read the way dotenv does. The last of two equal names wins.
 fn dotenv(text: &str) -> Vec<(String, Secret)> {
     let mut out: Vec<(String, Secret)> = vec![];
+    for (n, v, _) in dotenv_at(text) { out.retain(|x| x.0 != n); out.push((n, v)) }
+    out
+}
+/// The same with every line, and where it is. A value can run over several lines.
+fn dotenv_at(text: &str) -> Vec<(String, Secret, Range<usize>)> {
+    let mut out = vec![];
     let mut rest = text;
     while !rest.is_empty() {
         let end = rest.find('\n').map_or(rest.len(), |n| n + 1);
@@ -119,8 +135,8 @@ fn dotenv(text: &str) -> Vec<(String, Secret)> {
                 (v[..cut].trim_end().to_string(), end)
             }
         };
-        out.retain(|x| x.0 != name);
-        out.push((name.into(), Secret::new(value)));
+        let at = text.len() - rest.len();
+        out.push((name.into(), Secret::new(value), at..at + used));
         rest = &rest[used..];
     }
     out

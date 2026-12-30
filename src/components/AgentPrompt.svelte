@@ -2,6 +2,7 @@
   import { store } from '../lib/store.svelte'
   import { live, type AgentPrompt } from '../lib/live'
   import AgentImport from './AgentImport.svelte'
+  import AgentMove from './AgentMove.svelte'
   import Modal from './Modal.svelte'
   import Unlock from './Unlock.svelte'
   let { p }: { p: AgentPrompt } = $props()
@@ -19,12 +20,13 @@
   const lasting = $derived(!p.once && (!p.vm || p.kind === 'request' || p.kind === 'connect'))
 </script>
 {#if p.stage === 'unlock' && acc}
-  <Modal firm title={p.kind === 'import' ? `${who} wants to save keys to a vault` : p.kind === 'fnox' ? `${who} wants to use a key from a vault` : `${who} wants to use an item in ${acc.name}`} onclose={deny} width={440}>
-    <p>{p.kind === 'import' ? 'Unlock the vault to choose which ones.' : p.kind === 'fnox' ? 'Unlock the vault that holds it.' : 'Unlock the vault to see which one.'}</p>
-    {#if ['import', 'fnox'].includes(p.kind) && shut.length > 1}<label class="f"><span>Vault to unlock</span><select value={acc.id} onchange={(e) => (chosen = e.currentTarget.value)}>{#each shut as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}
+  <Modal firm title={p.kind === 'clean' ? `${who} wants to remove keys from files` : p.kind === 'import' || p.kind === 'move' ? `${who} wants to save keys to a vault` : p.kind === 'fnox' ? `${who} wants to use a key from a vault` : `${who} wants to use an item in ${acc.name}`} onclose={deny} width={440}>
+    <p>{p.kind === 'clean' ? 'Unlock the vault that holds them, so they can be checked first.' : p.kind === 'import' || p.kind === 'move' ? 'Unlock the vault to choose which ones.' : p.kind === 'fnox' ? 'Unlock the vault that holds it.' : 'Unlock the vault to see which one.'}</p>
+    {#if ['import', 'move', 'clean', 'fnox'].includes(p.kind) && shut.length > 1}<label class="f"><span>Vault to unlock</span><select value={acc.id} onchange={(e) => (chosen = e.currentTarget.value)}>{#each shut as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></label>{/if}
     {#key acc.id}<Unlock account={acc} bare />{/key}
   </Modal>
 {:else if p.stage === 'allow' && (p.kind === 'import' || p.kind === 'switch')}{#key p.id}<AgentImport {p} />{/key}
+{:else if p.stage === 'allow' && (p.kind === 'move' || p.kind === 'clean')}{#key p.id}<AgentMove {p} />{/key}
 {:else if p.stage === 'allow' && p.kind === 'browser'}
   <Modal firm title="Connect {who} to your vaults?" onclose={deny} width={460}>
     <p>The Vault Desktop extension in {who} will be able to fill logins on the websites they are saved for, while your vaults are unlocked. It fills one only when you click it.</p>

@@ -42,6 +42,8 @@ pub mod vm;
 mod web;
 
 const PATIENCE: Duration = Duration::from_secs(300);
+/// For a long list of keys, which takes longer to look through.
+const READING: Duration = Duration::from_secs(1800);
 /// The same work Bitwarden asks for on a master password, because a rule must not make a weak password easier to guess.
 const ROUNDS: u32 = 600_000;
 const KEEP_LOG: usize = 300;
@@ -294,7 +296,7 @@ impl Call<'_> {
         let p = Prompt { id: random(), stage, who: self.who.clone(), vm: self.vm.map(|v| v.name.clone()).unwrap_or_default(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, once: u.once, hello: !u.click, accounts, keys: u.keys.clone(), entries: u.entries.clone(), unchecked: u.unchecked.clone() };
         *g.now.lock().unwrap() = Now { prompt: Some(p.clone()), answer: None, cancelled: false };
         g.tell_window(Some(&p), raise);
-        let end = Instant::now() + PATIENCE;
+        let end = Instant::now() + if ["move", "clean"].contains(&u.kind) { READING } else { PATIENCE };
         loop {
             let n = g.now.lock().unwrap();
             let (mut n, _) = g.changed.wait_timeout(n, Duration::from_millis(400)).unwrap();
@@ -305,7 +307,7 @@ impl Call<'_> {
             drop(n);
             let mut open = p.accounts.iter().map(|a| self.core.is_open(a));
             // an import can go to any vault, and fnox doesn't say which one it needs, so those go on after the first
-            if stage == "unlock" && if ["import", "fnox"].contains(&u.kind) { open.any(|x| x) } else { open.all(|x| x) } { return Ok(String::new()) }
+            if stage == "unlock" && if ["import", "move", "clean", "fnox"].contains(&u.kind) { open.any(|x| x) } else { open.all(|x| x) } { return Ok(String::new()) }
         }
     }
     /// Values to use now, and what a rule is tied to. They differ for one-time codes.
@@ -510,6 +512,17 @@ impl Agents {
         self.look(&acc);
         Ok(())
     }
+    /// Puts several on the list at once, and leaves those that are there already.
+    fn share_more(&self, sides: &[Side]) -> Result<()> {
+        let mut s = self.saved.lock().unwrap();
+        let mut accs = std::collections::BTreeSet::new();
+        for x in sides { if !s.places.contains(x) { s.places.push(x.clone()); accs.insert(x.acc.clone()); } }
+        if accs.is_empty() { return Ok(()) }
+        self.save(&s)?;
+        drop(s);
+        for a in &accs { self.look(a) }
+        Ok(())
+    }
     /// Takes several off the list at once.
     pub fn unshare(&self, sides: &[Side]) -> Result<()> {
         let mut s = self.saved.lock().unwrap();
@@ -625,6 +638,8 @@ fn handle(core: &Arc<Core>, f: &File) {
         Some("names") => c.names(&q).map(Some),
         Some("import") => c.import(&q).map(Some),
         Some("switch") => c.switch(&q).map(Some),
+        Some("move") => c.move_all(&q).map(Some),
+        Some("clean") => c.clean(&q).map(Some),
         // these two keep talking on this connection, and answer for themselves
         Some("connect") => c.connect(&q).map(|_| None),
         Some("run") => c.run(&q).map(|_| None),

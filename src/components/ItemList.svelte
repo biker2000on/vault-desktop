@@ -108,7 +108,7 @@
         onclick={(e) => { list.focus({ preventScroll: true }); store.pick(i.id, e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'range' : 'one') }} ondblclick={() => store.canWrite(i.acc) && store.editItem(i)} onkeydown={() => {}}>
         {#if store.canWrite(i.acc)}{@const ck = store.sel.includes(i.id)}<button class="box" class:ck class:picking={store.sel.length} tabindex="-1" role="checkbox" aria-checked={ck} aria-label="Select {i.name}" onclick={(e) => { e.stopPropagation(); list.focus({ preventScroll: true }); store.check(i.id, e.shiftKey) }} ondblclick={(e) => e.stopPropagation()}><span class="ty"><TypeIcon type={i.type} /></span><i>{#if ck}<Check size={13} strokeWidth={3} />{/if}</i></button>
         {:else}<span class="ty"><TypeIcon type={i.type} /></span>{/if}
-        <span class="two"><span class="nm"><span class="cut"><Mark text={i.name || 'Untitled'} {terms} /></span>{#if i.fav}<Star size={13} fill="currentColor" aria-label="Favorite" />{/if}{#if i.org}<Users size={14} aria-label="Shared" />{/if}{#if store.agentAsk.has(i.id)}<Bot size={14} aria-label={AGENT[store.agentAsk.get(i.id)!]} />{/if}</span>
+        <span class="two"><span class="nm"><span class="cut"><Mark text={i.name || 'Untitled'} {terms} /></span>{#if i.fav}<Star size={13} fill="currentColor" aria-label="Favorite" />{/if}{#if i.org}<Users size={14} aria-label="Shared" />{/if}{#if store.agentAsk.has(i.id)}{@const how = AGENT[store.agentAsk.get(i.id)!]}<span class="bot" role="img" title={how} aria-label={how}><Bot size={14} /></span>{/if}</span>
           <span class="sub mut">{#if mixed}<span class="disc" title={d.vault}></span>{/if}<span class="cut">{store.where(i)}</span></span></span>
         <span class="cut mut"><Mark text={d.user} {terms} /></span>
         <span class="cut mut wh">{#if mixed}<span class="disc" title={d.vault}></span>{/if}<span class="cut"><Mark text={store.where(i)} {terms} /></span></span>
@@ -140,6 +140,7 @@
 </section>
 
 <style>
+  .bot { display: inline-flex; flex: none; }
   section { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); position: relative; container-type: inline-size; }
   .head { background: var(--bar); padding: 16px 20px 14px; display: grid; gap: 14px; border-bottom: 1px solid var(--line); }
   .top { display: flex; align-items: baseline; gap: 12px; } h1 { font-size: 25px; letter-spacing: -.01em; } .top .btn { margin-left: auto; align-self: center; }

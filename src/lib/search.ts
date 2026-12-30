@@ -5,8 +5,10 @@ export interface Doc {
   id: string; type: ItemType; name: string; user: string; urls: string
   paths: string[]; vault: string; other: string
   totp: boolean; fav: boolean; shared: boolean
+  /** How agents get to use it, if they can. */
+  agent?: 'hello' | 'click' | 'quiet'
 }
-const KEYS = ['in', 'type', 'user', 'url', 'vault', 'has', 'is'] as const
+const KEYS = ['in', 'type', 'user', 'url', 'vault', 'has', 'is', 'agent'] as const
 type Key = (typeof KEYS)[number]
 export interface Query { terms: string[]; filters: { key: Key; value: string }[]; empty: boolean }
 
@@ -25,6 +27,7 @@ export function parseQuery(raw: string): Query {
   return { terms, filters, empty: !terms.length && !filters.length }
 }
 
+const AGENT: Record<string, Doc['agent'] | 'any' | 'none'> = { yes: 'any', any: 'any', no: 'none', none: 'none', hello: 'hello', click: 'click', noask: 'quiet', quiet: 'quiet', "don't ask": 'quiet' }
 function passes(d: Doc, key: Key, v: string): boolean {
   switch (key) {
     case 'in': return d.paths.some((p) => ('/' + p.toLowerCase()).includes('/' + v.replace(/^\/+/, '')))
@@ -33,7 +36,8 @@ function passes(d: Doc, key: Key, v: string): boolean {
     case 'url': return d.urls.toLowerCase().includes(v)
     case 'vault': return d.vault.toLowerCase().includes(v)
     case 'has': return (v === 'totp' || v === 'code') && d.totp
-    case 'is': return (v.startsWith('fav') && d.fav) || (v === 'shared' && d.shared)
+    case 'is': return (v.startsWith('fav') && d.fav) || (v === 'shared' && d.shared) || (v.startsWith('agent') && !!d.agent)
+    case 'agent': return AGENT[v] === undefined ? false : AGENT[v] === 'any' ? !!d.agent : AGENT[v] === 'none' ? !d.agent : d.agent === AGENT[v]
   }
 }
 

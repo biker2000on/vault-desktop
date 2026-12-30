@@ -192,13 +192,15 @@ class Store {
     for (const c of i.cols) { const p = this.placeById.get(c); if (p) out.push(`${this.org(p.owner).name}/${p.path}`) }
     return out
   }
+  /** What agents can use now, and how each asks. Comes from what is shared, so it is never out of date on an item. */
+  agentAsk = $derived(new Map((this.agents?.on ? this.agents.items : []).filter((x) => x.usable).map((x) => [`${x.acc}:${x.item}`, x.ask])))
   docs = $derived.by(() => {
     const m = new Map<string, Doc>()
     for (const i of this.readable) m.set(i.id, {
       id: i.id, type: i.type, name: i.name, user: i.data.username ?? i.data.holder ?? i.data.fullName ?? '',
       urls: i.uris.join(' '), paths: this.wherePaths(i), vault: this.acc(i.acc).name,
       other: [i.notes, i.data.email, ...i.fields.flatMap((f) => (f.hidden ? [f.name] : [f.name, f.value]))].filter(Boolean).join(' '),
-      totp: !!i.data.totp, fav: i.fav, shared: !!i.org,
+      totp: !!i.data.totp, fav: i.fav, shared: !!i.org, agent: this.agentAsk.get(i.id),
     })
     return m
   })
@@ -961,6 +963,8 @@ class Store {
     if (this.shut?.acc === id) this.shut = null
   }
   private fill(id: string, v: Vault, pair = false) {
+    // an item may have moved into or out of a shared folder
+    void this.loadAgents().catch(() => {})
     if (!pair) this.pairSoon()
     const gone = new Set(this.orgs.filter((o) => o.acc === id).map((o) => o.id))
     for (const o of v.orgs) gone.delete(o.id)

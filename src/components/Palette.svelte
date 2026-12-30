@@ -36,7 +36,7 @@
     }
   }
   const quote = (t: string) => (t.includes(' ') ? `"${t.toLowerCase()}"` : t.toLowerCase())
-  const tips = [...(store.scope.kind === 'place' ? [`in:${quote(store.scope.path)}`] : []), ...(store.unlocked.length > 1 ? store.unlocked.map((a) => `vault:${quote(a.name)}`) : []), 'type:card', 'has:code', 'is:shared']
+  const tips = [...(store.scope.kind === 'place' ? [`in:${quote(store.scope.path)}`] : []), ...(store.unlocked.length > 1 ? store.unlocked.map((a) => `vault:${quote(a.name)}`) : []), 'type:card', 'has:code', 'is:shared', ...(store.agents?.on ? ['agent:yes', 'agent:noask'] : [])]
 </script>
 <dialog bind:this={el} aria-label="Search all vaults" oncancel={(e) => { e.preventDefault(); close() }} onmousedown={(e) => e.target === el && close()}>
   <div class="find"><Search size={19} /><input bind:this={input} bind:value={q} onkeydown={key} placeholder="Search all vaults" aria-label="Search all vaults" role="combobox" aria-expanded="true" aria-controls="pal" aria-activedescendant={cur ? `pal-${Math.min(at, hits.length - 1)}` : undefined} spellcheck="false" autocomplete="off" /><span class="key">{parsed.empty ? 'Esc' : s(items.length, 'match', 'matches')}</span></div>

@@ -85,7 +85,7 @@ The test copies of the app open off the screen and never take the focus. `$env:V
 
 ## Search
 
-Words match name, username, website, location and notes. Filters: `in:home/network`, `type:card`, `user:`, `url:`, `vault:`, `has:code`, `is:shared`, `is:favorite`. Quote values with spaces. Passwords, card numbers, authenticator keys and hidden fields are never searched.
+Words match name, username, website, location and notes. Filters: `in:home/network`, `type:card`, `user:`, `url:`, `vault:`, `has:code`, `is:shared`, `is:favorite`, `agent:yes`, `agent:no`, `agent:hello`, `agent:click`, `agent:noask`. The `agent:` ones follow what is shared under Settings, Agent access; nothing is written on the items. Quote values with spaces. Passwords, card numbers, authenticator keys and hidden fields are never searched.
 
 **Ctrl+O** opens the selected login's website in the default browser, also from the Ctrl+K search. Only `http` and `https` addresses open (`src/lib/web.ts`, checked again in `open_website`); app ids and patterns saved as websites do not.
 

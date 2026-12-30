@@ -29,6 +29,11 @@ describe('folder tree', () => {
 })
 describe('search', () => {
   it('needs every term, across fields', () => { expect(hit('barn admin')).toBe(true); expect(hit('barn root')).toBe(false) })
+  it('finds what agents can use, by how it asks', () => {
+    const a = doc({ agent: 'quiet' })
+    for (const q of ['agent:yes', 'is:agent', 'agent:noask', 'agent:"don\'t ask"']) { expect(hit(q, a)).toBe(true); expect(hit(q)).toBe(false) }
+    expect(hit('agent:hello', a)).toBe(false); expect(hit('agent:no', a)).toBe(false); expect(hit('agent:no')).toBe(true); expect(hit('agent:maybe', a)).toBe(false)
+  })
   it('filters by place at folder boundaries', () => {
     expect(hit('in:home/network')).toBe(true); expect(hit('in:network')).toBe(true); expect(hit('in:work')).toBe(false)
     expect(hit('in:"home/network" type:login')).toBe(true); expect(hit('type:card')).toBe(false)

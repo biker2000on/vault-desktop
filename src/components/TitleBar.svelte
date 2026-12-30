@@ -10,14 +10,14 @@
     <img src="/icon.svg" alt="" width="22" height="22" /><b>Vault Desktop</b><span class="demo">{store.saving ? 'Saving…' : store.real ? '' : 'Demo data'}</span>
   </div>
   <button class="search" onclick={() => (store.palette = true)}><Search size={16} /><span class="cut">Search all vaults</span><kbd>Ctrl K</kbd></button>
-  <div class="right">
+  <div class="right" data-tauri-drag-region>
     {#if store.update}<button class="new" onclick={() => (store.dialog = { kind: 'update' })}><Download size={15} />Update to {store.update.version}</button>{/if}
     <button class="icon" title="Generator (Ctrl+G)" aria-label="Generator" onclick={() => (store.dialog = { kind: 'generator' })}><WandSparkles size={17} /></button>
     <button class="icon" title="Sync all vaults" aria-label="Sync all vaults" onclick={() => store.sync()}><span class:spin={store.syncing.length}><RefreshCw size={17} /></span></button>
     <button class="icon" title="Lock all vaults (Ctrl+L)" aria-label="Lock all vaults" onclick={() => store.lockAll()}><Lock size={17} /></button>
     <button class="icon" title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => (store.dialog = { kind: 'settings' })}><Settings size={17} /></button>
     {#if native}
-      <span class="gap"></span>
+      <span class="gap" data-tauri-drag-region></span>
       <button class="icon" aria-label="Minimize" onclick={() => win('minimize')}><Minus size={17} /></button>
       <button class="icon" aria-label="Maximize" onclick={() => win('toggleMaximize')}><Square size={13} /></button>
       <button class="icon close" aria-label="Close window" onclick={() => win('close')}><X size={18} /></button>

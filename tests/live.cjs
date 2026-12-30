@@ -21,6 +21,12 @@ let fail = 0
   const add = async (email, name) => { await p.getByRole('button', { name: 'Add account' }).last().click(); await p.getByLabel('Email').fill(email); await p.getByLabel('Name in the sidebar').fill(name); await p.getByLabel('Open it with').selectOption('bw'); await p.locator('footer').getByRole('button', { name: 'Add account' }).click(); await h1('Unlock ' + name) }
   const pw = async (s) => { await p.getByLabel('Master password').fill(s); await p.keyboard.press('Enter') }
   await t('starts empty', async () => { await h1('Add your first account'); await p.screenshot({ path: out + 'first.png' }) })
+  await t('the title bar drags the window everywhere but its buttons', async () => {
+    const r = await p.evaluate(() => { const h = document.querySelector('header.shell').getBoundingClientRect(), s = document.querySelector('header .search').getBoundingClientRect(), dead = []; let right = 0
+      for (let x = h.left + 2; x < h.right - 2; x += 3) for (const y of [h.top + 3, h.top + h.height / 2, h.bottom - 3]) { const e = document.elementFromPoint(x, y); if (e.closest('button')) continue; if (!e.hasAttribute('data-tauri-drag-region')) dead.push(`${Math.round(x)},${Math.round(y)} ${e.className}`); else if (x > s.right && y === h.top + h.height / 2) right++ }
+      return { dead: dead.slice(0, 5).join(' | '), right } })
+    eq(r.dead, ''); if (r.right < 10) throw new Error('no room to drag right of the search bar: ' + r.right)
+  })
   await t('new device: wrong password, then code', async () => {
     await add('device@example.com', 'Home vault'); await pw('nope'); await has(/Invalid master password/); eq(await p.getByLabel('Master password').inputValue(), '')
     await pw('demo-pass'); await p.getByLabel('Code from your email').waitFor(); await p.screenshot({ path: out + 'code.png' }); await p.keyboard.type('123456'); await p.keyboard.press('Enter'); await p.locator('#items').getByText('Main router').waitFor()

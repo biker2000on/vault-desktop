@@ -36,6 +36,8 @@ let fail = 0
     await p.locator('#items').getByText('Main router').click(); await p.getByRole('article').getByText(/^\d{3} \d{3}$/).waitFor()
     if ((await p.content()).includes('fake-secret')) throw new Error('secret in the page')
     await p.getByRole('button', { name: 'Show password' }).click(); await p.waitForFunction(() => document.querySelector('article').innerText.includes('fake-secret-1')); await p.screenshot({ path: out + 'item.png' })
+    // a refresh in the background must not hide it
+    await p.getByRole('button', { name: 'Sync all vaults' }).click(); await has(/1 vault synced/); if (!(await p.locator('article').innerText()).includes('fake-secret-1')) throw new Error('hidden by a sync')
     await p.getByRole('button', { name: 'Hide password' }).click(); if ((await p.content()).includes('fake-secret')) throw new Error('still in the page after hiding')
   })
   await t('copies a password without the window seeing it', async () => { await p.keyboard.press('Control+p'); await has('Main router: password copied. Clears in 30 s.'); // Read it from outside the app, and never print it: it could be something the user just copied.

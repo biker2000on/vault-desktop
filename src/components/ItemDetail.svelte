@@ -16,9 +16,11 @@
     try { const v = value === HELD ? await live.reveal(i, key) : value; if (i.id === item.id) shown[key] = v } catch (e) { store.say(String(e)) }
   }
   let past = $state(false), again = $state(''), wrong = $state(''), opening = $state(false), dropping = $state('')
-  $effect(() => { void item.id; past = false; again = wrong = dropping = '' })
+  // a refresh of the vault brings new objects for the same items, which must not hide or close anything
+  const same = $derived(`${item.acc}:${item.id}`), version = $derived(`${same}:${item.changed}:${item.opened}`)
+  $effect(() => { void same; past = false; again = wrong = dropping = '' })
   // an item that closes takes its values with it
-  $effect(() => { void item.id; void item.opened; shown = {} })
+  $effect(() => { void version; shown = {} })
   async function open(e: Event) {
     e.preventDefault()
     if (opening) return

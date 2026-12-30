@@ -32,7 +32,8 @@ export interface AgentSide { acc: string; kind: 'folder' | 'col' | 'item'; place
 export type AgentAsk = 'hello' | 'click' | 'quiet'
 /** A paired virtual machine, and what it may use out of what agents may. */
 export interface AgentVm { id: string; name: string; at: number; places: AgentSide[]; /** "Don't ask" counts for it too. */ quiet: boolean }
-export interface AgentState { vms: AgentVm[]; pairing: { code: string; name: string; left: number } | null; on: boolean; /** `ask` is null while the vault is locked. */ places: (AgentSide & { ask: AgentAsk | null })[]; unsaved: Record<string, string>; program: string; moved: boolean; log: AgentEvent[]; rules: { vm: string | null; id: string; kind: AgentUse; target: string; keys: AgentKey[]; at: number }[]; live: { id: string; kind: AgentUse; who: string; target: string; keys: AgentKey[]; at: number }[] }
+export interface AgentItem { acc: string; item: string; ask: AgentAsk; own: boolean; /** Not when it asks for the master password or hides its password. */ usable: boolean }
+export interface AgentState { vms: AgentVm[]; pairing: { code: string; name: string; left: number } | null; on: boolean; /** `ask` is null while the vault is locked. */ places: (AgentSide & { ask: AgentAsk | null })[]; /** Every item agents can reach. `own` when it is on the list itself, not only through a folder. */ items: AgentItem[]; unsaved: Record<string, string>; program: string; moved: boolean; log: AgentEvent[]; rules: { vm: string | null; id: string; kind: AgentUse; target: string; keys: AgentKey[]; at: number }[]; live: { id: string; kind: AgentUse; who: string; target: string; keys: AgentKey[]; at: number }[] }
 export interface Pair { id: string; sides: [PairSide, PairSide]; items: number; last: number; problem: string | null; waiting: number }
 type Two = [number, number]
 /** In every pair of numbers, the first is what arrives in the first side. */
@@ -155,7 +156,8 @@ export const live = {
   agentsSet: (on: boolean) => invoke<void>('agents_set', { on }),
   /** Lets agents use a folder or collection and everything below it, or one item, or stops that. */
   agentsShare: (side: AgentSide, on: boolean) => invoke<void>('agents_share', { side, on }),
-  agentsAsk: ({ acc, kind, place }: AgentSide, ask: AgentAsk) => invoke<void>('agents_ask', { side: { acc, kind, place }, ask }),
+  agentsAsk: (sides: AgentSide[], ask: AgentAsk) => invoke<void>('agents_ask', { sides, ask }),
+  agentsUnshare: (sides: AgentSide[]) => invoke<void>('agents_unshare', { sides }),
   agentsDropRule: (id: string) => invoke<void>('agents_drop_rule', { id }),
   agentsStop: (id: string) => invoke<void>('agents_stop', { id }),
   vmPair: (name: string) => invoke<void>('vm_pair', { name }),

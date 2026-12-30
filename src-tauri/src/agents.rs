@@ -476,14 +476,14 @@ impl Agents {
         if let Some(f) = self.show.lock().unwrap().as_ref() { f(p, front) }
     }
     pub fn state(&self, core: &Arc<Core>) -> Value {
-        let how = self.how(core);
+        let (how, reach) = (self.how(core), self.reach(core));
         let s = self.saved.lock().unwrap();
         let rules: Vec<Value> = s.rules.iter().map(|r| json!({ "id": r.id, "kind": r.kind, "target": r.target, "keys": r.keys, "at": r.at, "vm": s.vms.iter().find(|v| v.id == r.vm).map(|v| &v.name) })).collect();
         let mut live: Vec<Value> = self.live.lock().unwrap().iter().map(|(id, l)| json!({ "id": id, "kind": l.kind, "who": l.who, "target": l.target, "keys": l.keys, "at": l.at })).collect();
         live.sort_by_key(|l| l["at"].as_u64());
         let log: Vec<Event> = self.log.lock().unwrap().iter().rev().take(60).cloned().collect();
         let (vms, pairing) = self.vm_state(&s);
-        json!({ "vms": vms, "pairing": pairing, "on": s.on, "places": how, "rules": rules, "live": live, "log": log, "program": self.helper, "moved": self.moved.load(std::sync::atomic::Ordering::Relaxed), "unsaved": *self.unsaved.lock().unwrap() })
+        json!({ "vms": vms, "pairing": pairing, "on": s.on, "places": how, "items": reach, "rules": rules, "live": live, "log": log, "program": self.helper, "moved": self.moved.load(std::sync::atomic::Ordering::Relaxed), "unsaved": *self.unsaved.lock().unwrap() })
     }
     pub fn set(&self, core: &Arc<Core>, on: bool) -> Result<()> {
         if on && !self.helper.is_file() { return Err("The agent folder is missing beside the app.".into()) }
@@ -508,6 +508,17 @@ impl Agents {
         if on { s.places.push(side) }
         self.save(&s)?;
         self.look(&acc);
+        Ok(())
+    }
+    /// Takes several off the list at once.
+    pub fn unshare(&self, sides: &[Side]) -> Result<()> {
+        let mut s = self.saved.lock().unwrap();
+        s.places.retain(|p| !sides.contains(p));
+        for v in &mut s.vms { v.places.retain(|p| !sides.contains(p)) }
+        self.save(&s)?;
+        drop(s);
+        let accs: std::collections::BTreeSet<&str> = sides.iter().map(|x| x.acc.as_str()).collect();
+        for a in accs { self.look(a) }
         Ok(())
     }
     pub fn drop_rule(&self, id: &str) -> Result<()> {

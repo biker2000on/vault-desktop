@@ -82,34 +82,71 @@ impl Agents {
         let places = self.saved.lock().unwrap().places.clone();
         places.iter().map(|s| { let m = core.peek(&s.acc, |v| Ok(mode_for(v, &places, s))).ok(); json!({ "acc": s.acc, "kind": s.kind, "place": s.place, "ask": m }) }).collect()
     }
-    /// Changes how to ask. Asking less takes Windows Hello, so that an agent can't do it.
-    pub fn ask(&self, core: &Arc<Core>, side: &Side, to: Mode) -> Result<()> {
+    /// Every item agents can reach, with how it asks. Nothing for a locked vault.
+    pub(super) fn reach(&self, core: &Arc<Core>) -> Vec<Value> {
         let places = self.saved.lock().unwrap().places.clone();
-        if !places.contains(side) { return Err("That isn't shared with agents.".into()) }
-        if !core.writable().contains(&side.acc) { return Err("This vault is read-only here, so this can't be changed. Open it with rbw first.".into()) }
-        let from = core.peek(&side.acc, |v| Ok(mode_for(v, &places, side)))?;
-        if to > from && !hello(*self.hwnd.lock().unwrap(), if to == Mode::Quiet { "Let agents use these keys without asking you" } else { "Let agents use these keys with one click from you" })? {
+        let mut accs: Vec<&str> = places.iter().map(|s| s.acc.as_str()).collect();
+        accs.sort();
+        accs.dedup();
+        accs.into_iter().filter_map(|a| core.peek(a, |v| Ok(visible(v, a, &places).into_iter().filter_map(|i| {
+            let about = i.for_agents()?;
+            Some(json!({ "acc": a, "item": i.id, "ask": mode_of(v, a, &places, &i.id), "own": places.iter().any(|s| s.acc == a && s.kind == "item" && s.place == i.id), "usable": about["note"].is_null() }))
+        }).collect::<Vec<_>>())).ok()).flatten().collect()
+    }
+    /// Changes how to ask about several at once. Asking less takes Windows Hello, so that an agent can't do it.
+    /// An item that is only shared through its folder gets an entry of its own.
+    pub fn ask(&self, core: &Arc<Core>, sides: &[Side], to: Mode) -> Result<()> {
+        let places = self.saved.lock().unwrap().places.clone();
+        let mut by: std::collections::BTreeMap<&str, Vec<&Side>> = Default::default();
+        for s in sides { let l = by.entry(&s.acc).or_default(); if !l.contains(&s) { l.push(s) } }
+        let mut less = false;
+        for (acc, l) in &by {
+            if !core.writable().iter().any(|a| a == acc) { return Err("This vault is read-only here, so this can't be changed. Open it with rbw first.".into()) }
+            less |= core.peek(acc, |v| {
+                let seen: BTreeSet<&str> = visible(v, acc, &places).into_iter().map(|i| i.id.as_str()).collect();
+                let mut less = false;
+                for s in l {
+                    if !places.contains(s) && !(s.kind == "item" && seen.contains(s.place.as_str())) { return Err("That isn't shared with agents.".into()) }
+                    less |= to > if s.kind == "item" { mode_of(v, acc, &places, &s.place) } else { mode_for(v, &places, s) };
+                }
+                // before anything changes
+                let old = note(v).map(|n| n.personal_note().unwrap_or_default().to_string()).unwrap_or_default();
+                let (mut all, mut m) = (read(&old), modes(&old));
+                for s in l { let k = (s.kind.clone(), s.place.clone()); all.insert(k.clone()); m.insert(k, to); }
+                if write(&all, &m).len() > LONGEST { return Err("That is too long a list to save in Bitwarden. Choose whole folders instead of single items.".into()) }
+                Ok(less)
+            })?;
+        }
+        if less && !hello(*self.hwnd.lock().unwrap(), if to == Mode::Quiet { "Let agents use these keys without asking you" } else { "Let agents use these keys with one click from you" })? {
             return Err("You didn't confirm this with Windows Hello, so nothing changed.".into());
         }
-        let key = (side.kind.clone(), side.place.clone());
-        // it may have been shared a moment ago, and still be on its way to Bitwarden
-        for _ in 0..25 {
-            if core.peek(&side.acc, |v| Ok(note(v).is_some_and(|i| read(i.personal_note().unwrap_or_default()).contains(&key))))? { break }
-            thread::sleep(Duration::from_millis(200));
+        {
+            let mut s = self.saved.lock().unwrap();
+            let new: Vec<Side> = by.values().flatten().filter(|x| !s.places.contains(x)).map(|x| (*x).clone()).collect();
+            if !new.is_empty() { s.places.extend(new); self.save(&s)?; }
         }
-        let op = core.peek(&side.acc, |v| {
-            let i = note(v).filter(|i| read(i.personal_note().unwrap_or_default()).contains(&key)).ok_or("This list isn't saved in Bitwarden yet. Sync, then try again.")?;
-            let text = i.personal_note().unwrap_or_default();
-            let mut m = modes(text);
-            m.insert(key.clone(), to);
-            let text = write(&read(text), &m);
-            if text.len() > LONGEST { return Err("The list is too long to save in Bitwarden. Share folders instead of single items.".into()) }
-            let (folder, fav) = i.place();
-            Ok(json!({ "op": "edit", "id": i.id, "revision": i.rev, "set": { "/notes": text }, "history": [], "folder": folder, "favorite": fav }))
-        })?;
-        let c = core.change(&side.acc, &json!([op]))?;
-        core.tell(crate::News { text: None, acc: Some(side.acc.clone()), vault: Some(c.vault), pair: true });
-        c.error.map_or(Ok(()), Err)
+        for (acc, l) in &by {
+            let keys: Vec<(String, String)> = l.iter().map(|s| (s.kind.clone(), s.place.clone())).collect();
+            let listed = |v: &Vault| note(v).filter(|i| { let r = read(i.personal_note().unwrap_or_default()); keys.iter().all(|k| r.contains(k)) }).cloned();
+            if !core.peek(acc, |v| Ok(listed(v).is_some()))? { self.look(acc) }
+            // it may have been shared a moment ago, and still be on its way to Bitwarden
+            for _ in 0..40 {
+                if core.peek(acc, |v| Ok(listed(v).is_some()))? { break }
+                thread::sleep(Duration::from_millis(200));
+            }
+            let op = core.peek(acc, |v| {
+                let i = listed(v).ok_or("This list isn't saved in Bitwarden yet. Sync, then try again.")?;
+                let text = i.personal_note().unwrap_or_default();
+                let mut m = modes(text);
+                for k in &keys { m.insert(k.clone(), to); }
+                let (folder, fav) = i.place();
+                Ok(json!({ "op": "edit", "id": i.id, "revision": i.rev, "set": { "/notes": write(&read(text), &m) }, "history": [], "folder": folder, "favorite": fav }))
+            })?;
+            let c = core.change(acc, &json!([op]))?;
+            core.tell(crate::News { text: None, acc: Some(acc.to_string()), vault: Some(c.vault), pair: true });
+            if let Some(e) = c.error { return Err(e) }
+        }
+        Ok(())
     }
     pub(super) fn follow(&self, core: &Arc<Core>) {
         let (tx, rx) = mpsc::channel::<String>();

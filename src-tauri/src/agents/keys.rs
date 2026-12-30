@@ -12,10 +12,36 @@ const MOST: u64 = 16 << 20;
 const LONGEST: usize = 3000;
 
 /// A key waiting for the person's yes.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct Entry {
     name: String,
     title: String,
+    /// Items that hold this key already, anywhere in an open vault.
+    have: Vec<Have>,
+    /// The one of those that is most likely meant.
+    pick: Option<usize>,
+    /// Notes that have it somewhere among other text, which can't be used from there.
+    notes: Vec<String>,
+    /// An earlier key in the same file that is the same.
+    twin: Option<String>,
+}
+#[derive(Clone, Default, Serialize)]
+pub struct Have {
+    #[serde(skip)]
+    key: Key,
+    name: String,
+    place: String,
+    /// Agents may use it already.
+    shared: bool,
+}
+/// Which existing item to suggest. Sharing the wrong login with agents is worse than one key too many, so a short value,
+/// or one that several unrelated items have, is left to the person.
+fn suggest(have: &[Have], name: &str, value: &str) -> Option<usize> {
+    let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2 && !["api", "key", "token", "secret", "password", "pass", "env", "url", "auth", "the", "app", "item"].contains(w)).map(String::from).collect::<Vec<_>>();
+    let mine = words(name);
+    have.iter().position(|h| h.shared)
+        .or_else(|| have.iter().position(|h| words(&format!("{} {}", h.name, h.key.field)).iter().any(|w| mine.contains(w))))
+        .or((have.len() == 1 && value.chars().count() >= 12).then_some(0))
 }
 /// Where in an MCP server's settings a value sits.
 #[derive(Clone, PartialEq, Debug)]
@@ -247,8 +273,13 @@ fn rewire(s: &Value, helper: &str, keys: &[(Spot, String)]) -> Result<Value> {
 /// The window's answer to an import.
 #[derive(Deserialize)]
 struct Chosen {
+    /// Keys to save as new items.
     take: Vec<usize>,
-    to: Side,
+    /// Keys to use from an existing item: which key, and which of its items.
+    #[serde(default)]
+    reuse: Vec<(usize, usize)>,
+    /// Where new items go. Not needed when there are none.
+    to: Option<Side>,
 }
 
 impl Call<'_> {
@@ -266,6 +297,33 @@ impl Call<'_> {
         g.tell_window(None, false);
         r
     }
+    /// Where each key is already, in every vault that is open.
+    fn already(&self, keys: &[&Found]) -> Vec<Entry> {
+        let places = self.places();
+        let accounts = self.core.accounts.lock().unwrap().clone();
+        let mut out: Vec<Entry> = keys.iter().enumerate().map(|(n, f)| Entry { name: f.name.clone(), title: f.title.clone(), twin: keys[..n].iter().find(|o| *o.value == *f.value).map(|o| o.name.clone()), ..Default::default() }).collect();
+        for a in &accounts {
+            let _ = self.core.peek(&a.id, |v| {
+                let seen: std::collections::HashSet<&str> = visible(v, &a.id, &places).into_iter().map(|i| i.id.as_str()).collect();
+                for i in v.items.iter().filter(|i| !shared::is_note(i)) {
+                    for (f, e) in keys.iter().zip(&mut out) {
+                        if let Some(field) = i.holding(&f.value) {
+                            let at = v.places.iter().find(|p| i.folder.as_deref() == Some(&p.id) || i.cols.contains(&p.id)).map_or("No folder", |p| p.path.as_str());
+                            e.have.push(Have { key: Key { acc: a.id.clone(), item: i.id.clone(), field: field.into(), name: String::new() }, name: i.name.clone(), place: format!("{}: {at}", a.name), shared: seen.contains(i.id.as_str()) });
+                        } else if f.value.chars().count() >= 12 && i.mentions(&f.value) {
+                            e.notes.push(i.name.clone());
+                        }
+                    }
+                }
+                Ok(())
+            });
+        }
+        for (f, e) in keys.iter().zip(&mut out) {
+            e.have.sort_by_key(|h| (!h.shared, h.name.to_lowercase()));
+            e.pick = suggest(&e.have, &f.title, &f.value);
+        }
+        out
+    }
     pub(super) fn import(&self, q: &Value) -> Result<Value> {
         let g = self.agents();
         let s = Source::open(q["file"].as_str().unwrap_or_default())?;
@@ -277,63 +335,97 @@ impl Call<'_> {
         homes.sort();
         homes.dedup();
         if homes.is_empty() { return Err("No folder is shared with agents yet. The person can right-click a folder in Vault Desktop and choose \"Let agents use this\".".into()) }
-        let mut u = Use { kind: "import", target: s.path.display().to_string(), detail: q["folder"].as_str().unwrap_or_default().into(), entries: keys.iter().map(|f| Entry { name: f.name.clone(), title: f.title.clone() }).collect(), ..Default::default() };
-        let (chosen, turn) = self.in_turn(|| {
+        let mut u = Use { kind: "import", target: s.path.display().to_string(), detail: q["folder"].as_str().unwrap_or_default().into(), entries: keys.iter().map(|f| Entry { name: f.name.clone(), title: f.title.clone(), ..Default::default() }).collect(), ..Default::default() };
+        let (chosen, turns) = self.in_turn(|| {
             let shut = !homes.iter().any(|a| self.core.is_open(a));
             if shut { self.wait("unlock", &u, homes.clone(), true)?; }
+            u.entries = self.already(&keys);
+            u.unchecked = self.core.accounts.lock().unwrap().clone().into_iter().filter(|a| !self.core.is_open(&a.id)).map(|a| a.name).collect();
             let c: Chosen = serde_json::from_str(&self.wait("allow", &u, homes.clone(), !shut).inspect_err(|_| g.note(self, &u, "declined"))?).map_err(|_| "The window gave an answer that can't be read.")?;
-            let turn = self.core.turn(&c.to.acc);
-            if !hello(*g.hwnd.lock().unwrap(), &format!("Save {} to your vault", if c.take.len() == 1 { "a key".into() } else { format!("{} keys", c.take.len()) }))? {
+            let uses: Vec<(usize, Have)> = c.reuse.iter().map(|(n, m)| u.entries.get(*n).and_then(|e| e.have.get(*m)).map(|h| (*n, h.clone())).ok_or("The window gave an answer that can't be read.".to_string())).collect::<Result<_>>()?;
+            if c.take.iter().any(|n| *n >= keys.len() || uses.iter().any(|x| x.0 == *n)) || (c.take.is_empty() && uses.is_empty()) { return Err("The window gave an answer that can't be read.".into()) }
+            let accs: Vec<String> = c.to.iter().map(|t| t.acc.clone()).chain(uses.iter().map(|x| x.1.key.acc.clone())).collect();
+            let turns: Vec<_> = accs.into_iter().map(|a| { let t = self.core.turn(&a); (a, t) }).collect();
+            let some = |n: usize| if n == 1 { "a key".to_string() } else { format!("{n} keys") };
+            let mut open: Vec<_> = uses.iter().filter(|x| !x.1.shared).map(|x| (&x.1.key.acc, &x.1.key.item)).collect();
+            open.sort();
+            open.dedup();
+            let what = match (c.take.len(), open.len()) {
+                (0, 0) => format!("Use {} from your vault", some(uses.len())),
+                (0, n) => format!("Let agents use {}", if n == 1 { "an item in your vault".into() } else { format!("{n} items in your vault") }),
+                (t, 0) => format!("Save {} to your vault", some(t)),
+                (t, n) => format!("Save {} and let agents use {}", some(t), if n == 1 { "an item".into() } else { format!("{n} items") }),
+            };
+            if !hello(*g.hwnd.lock().unwrap(), &what)? {
                 g.note(self, &u, "declined");
                 return Err("The person did not confirm this with Windows Hello.".into());
             }
-            Ok((c, turn))
+            Ok(((c, uses), turns))
         })?;
-        let to = &chosen.to;
-        if self.core.turn(&to.acc) != turn { return Err(crate::LOCKED.into()) }
-        if !can.contains(&to.acc) { return Err("That vault is read-only.".into()) }
-        let take: Vec<&Found> = chosen.take.iter().filter_map(|n| keys.get(*n).copied()).collect();
-        let field = |f: &Found| if f.value.contains('\n') { "value" } else { "password" };
-        // what is there already is used again, so a second try makes no doubles
-        let find = |f: &Found| self.core.peek(&to.acc, |v| Ok(v.items.iter().find(|i| i.deleted.is_none() && i.name == f.title && (i.folder.as_deref() == Some(&to.place) || i.cols.contains(&to.place)) && i.agent_value(field(f)).is_ok_and(|x| x == f.value)).map(|i| i.id.clone())));
-        let shared = g.saved.lock().unwrap().places.clone();
-        let org = self.core.peek(&to.acc, |v| {
-            let p = inside(v, &to.acc, &shared).into_iter().find(|p| p.id == to.place && p.kind == to.kind).ok_or("That folder isn't shared with agents.")?;
-            if p.read_only { return Err("That collection is read-only.".into()) }
-            Ok(if p.kind == "col" { p.owner.clone() } else { None })
-        })?;
-        let mut had = vec![];
-        for f in &take { had.push(find(f)?.is_some()) }
-        let file = s.path.display().to_string();
-        let mut ops: Value = take.iter().enumerate().filter(|(n, _)| !had[*n]).map(|(n, f)| {
-            let from = json!({ "type": 0, "name": "Imported from", "value": file });
-            let item = if field(f) == "value" { json!({ "type": 2, "name": f.title, "secureNote": { "type": 0 }, "fields": [{ "type": 1, "name": "value", "value": f.value.as_str() }, from] }) }
-                else { json!({ "type": 1, "name": f.title, "login": { "password": f.value.as_str() }, "fields": [from] }) };
-            json!({ "op": "create", "ref": n.to_string(), "folder": if org.is_none() { Some(&to.place) } else { None }, "org": org, "cols": if org.is_some() { vec![&to.place] } else { vec![] }, "item": item })
-        }).collect::<Vec<_>>().into();
-        let mut problem = None;
-        if ops.as_array().is_some_and(|o| !o.is_empty()) {
-            let r = self.core.change(&to.acc, &ops);
-            wipe(&mut ops);
-            match r {
-                Ok(c) => { problem = c.error; self.core.tell(crate::News { text: None, acc: Some(to.acc.clone()), vault: Some(c.vault), pair: false }) }
-                Err(e) => problem = Some(e),
+        let (chosen, uses) = chosen;
+        if turns.iter().any(|(a, t)| self.core.turn(a) != *t) { return Err(crate::LOCKED.into()) }
+        let (mut saved, mut missing, mut problem) = (vec![], vec![], None);
+        // existing items first: they only have to be shared, and must still hold the key
+        for (n, h) in &uses {
+            let (f, k) = (keys[*n], &h.key);
+            if !self.core.peek(&k.acc, |v| Ok(v.item(&k.item)?.agent_value(&k.field)? == f.value)).unwrap_or(false) { missing.push(f.name.clone()); continue }
+            let side = Side { acc: k.acc.clone(), kind: "item".into(), place: k.item.clone() };
+            if !h.shared && !g.saved.lock().unwrap().places.contains(&side) {
+                if let Err(e) = g.share(side, true) { problem = Some(e); missing.push(f.name.clone()); continue }
             }
+            u.keys.push(k.clone());
+            saved.push((*n, json!({ "name": f.name, "item": format!("{}:{}/{}", k.acc, k.item, k.field), "was_there_already": true })));
         }
-        // only what can be read back from the vault, and is equal, counts as saved
-        let (mut saved, mut missing) = (vec![], vec![]);
-        for (f, had) in take.iter().zip(had) {
-            match find(f).ok().flatten() {
-                Some(id) => {
-                    u.keys.push(Key { acc: to.acc.clone(), item: id.clone(), field: field(f).into(), name: String::new() });
-                    saved.push(json!({ "name": f.name, "item": format!("{}:{id}/{}", to.acc, field(f)), "was_there_already": had }));
+        let old = saved.len();
+        if let Some(to) = chosen.to.as_ref().filter(|_| !chosen.take.is_empty()) {
+            if !can.contains(&to.acc) { return Err("That vault is read-only.".into()) }
+            let field = |f: &Found| if f.value.contains('\n') { "value" } else { "password" };
+            // what is there already is used again, so a second try makes no doubles
+            let find = |f: &Found, title: &str| self.core.peek(&to.acc, |v| Ok(v.items.iter().find(|i| i.deleted.is_none() && i.name == title && (i.folder.as_deref() == Some(&to.place) || i.cols.contains(&to.place)) && i.agent_value(field(f)).is_ok_and(|x| x == f.value)).map(|i| i.id.clone())));
+            let shared = g.saved.lock().unwrap().places.clone();
+            let org = self.core.peek(&to.acc, |v| {
+                let p = inside(v, &to.acc, &shared).into_iter().find(|p| p.id == to.place && p.kind == to.kind).ok_or("That folder isn't shared with agents.")?;
+                if p.read_only { return Err("That collection is read-only.".into()) }
+                Ok(if p.kind == "col" { p.owner.clone() } else { None })
+            })?;
+            // the same key twice in the file becomes one item, under the first name
+            let take: Vec<(usize, &Found, &str)> = chosen.take.iter().map(|n| { let f = keys[*n]; (*n, f, chosen.take.iter().map(|m| keys[*m]).find(|o| *o.value == *f.value).unwrap_or(f).title.as_str()) }).collect();
+            let mut had = vec![];
+            for (_, f, title) in &take { had.push(find(f, title)?.is_some()) }
+            let file = s.path.display().to_string();
+            let mut ops: Value = take.iter().enumerate().filter(|(n, x)| !had[*n] && !take[..*n].iter().any(|o| *o.1.value == *x.1.value)).map(|(n, (_, f, title))| {
+                let from = json!({ "type": 0, "name": "Imported from", "value": file });
+                let item = if field(f) == "value" { json!({ "type": 2, "name": title, "secureNote": { "type": 0 }, "fields": [{ "type": 1, "name": "value", "value": f.value.as_str() }, from] }) }
+                    else { json!({ "type": 1, "name": title, "login": { "password": f.value.as_str() }, "fields": [from] }) };
+                json!({ "op": "create", "ref": n.to_string(), "folder": if org.is_none() { Some(&to.place) } else { None }, "org": org, "cols": if org.is_some() { vec![&to.place] } else { vec![] }, "item": item })
+            }).collect::<Vec<_>>().into();
+            if ops.as_array().is_some_and(|o| !o.is_empty()) {
+                let r = self.core.change(&to.acc, &ops);
+                wipe(&mut ops);
+                match r {
+                    Ok(c) => { problem = c.error.or(problem); self.core.tell(crate::News { text: None, acc: Some(to.acc.clone()), vault: Some(c.vault), pair: false }) }
+                    Err(e) => problem = Some(e),
                 }
-                None => missing.push(f.name.clone()),
             }
-        }
+            // only what can be read back from the vault, and is equal, counts as saved
+            for ((n, f, title), had) in take.iter().zip(had) {
+                match find(f, title).ok().flatten() {
+                    Some(id) => {
+                        u.keys.push(Key { acc: to.acc.clone(), item: id.clone(), field: field(f).into(), name: String::new() });
+                        saved.push((*n, json!({ "name": f.name, "item": format!("{}:{id}/{}", to.acc, field(f)), "was_there_already": had })));
+                    }
+                    None => missing.push(f.name.clone()),
+                }
+            }
+        } else if !chosen.take.is_empty() { return Err("No folder was chosen to save in.".into()) }
+        saved.sort_by_key(|x| x.0);
+        let new = saved.len() - old;
+        let saved: Vec<Value> = saved.into_iter().map(|x| x.1).collect();
         g.note(self, &u, "allowed");
-        self.core.passkey_news(&if missing.is_empty() { format!("{} saved from {}", if saved.len() == 1 { "1 key".into() } else { format!("{} keys", saved.len()) }, s.path.file_name().unwrap_or_default().to_string_lossy()) } else { format!("{} of {} keys saved", saved.len(), take.len()) });
-        let left: Vec<&str> = keys.iter().enumerate().filter(|(n, _)| !chosen.take.contains(n)).map(|x| x.1.name.as_str()).collect();
+        let some = |n: usize| if n == 1 { "1 key".to_string() } else { format!("{n} keys") };
+        self.core.passkey_news(&if !missing.is_empty() { format!("{} of {} keys can be used", saved.len(), saved.len() + missing.len()) }
+            else { let file = s.path.file_name().unwrap_or_default().to_string_lossy(); match (new, old) { (n, 0) => format!("{} saved from {file}", some(n)), (0, o) => format!("{} from {file} used from your vault", some(o)), (n, o) => format!("{} saved from {file}, {o} used from your vault", some(n)) } });
+        let left: Vec<&str> = keys.iter().enumerate().filter(|(n, _)| !chosen.take.contains(n) && !uses.iter().any(|x| x.0 == *n)).map(|x| x.1.name.as_str()).collect();
         let mut out = json!({ "saved": saved, "note": "The file still holds these keys. Using one still asks the person first." });
         if !left.is_empty() { out["left_out_by_the_person"] = json!(left) }
         if !missing.is_empty() { out["not_saved"] = json!(missing); out["problem"] = json!(problem.unwrap_or("They could not be read back from the vault.".into())) }
@@ -369,7 +461,7 @@ impl Call<'_> {
             text.replace_range(at, &new);
         }
         serde_json::from_str::<serde::de::IgnoredAny>(&text[mark..]).map_err(|_| "Those settings can't be changed safely.")?;
-        let mut u = Use { kind: "switch", target: s.path.display().to_string(), entries: by.iter().map(|b| Entry { name: b.0.last().unwrap().clone(), title: if b.0.len() > 2 { b.0[1].clone() } else { String::new() } }).collect(), keys: want.iter().map(|w| w.1.clone()).collect(), ..Default::default() };
+        let mut u = Use { kind: "switch", target: s.path.display().to_string(), entries: by.iter().map(|b| Entry { name: b.0.last().unwrap().clone(), title: if b.0.len() > 2 { b.0[1].clone() } else { String::new() }, ..Default::default() }).collect(), keys: want.iter().map(|w| w.1.clone()).collect(), ..Default::default() };
         let backup = self.replace(&mut u, &want, || {
             let lost = |e: std::io::Error| format!("The settings could not be saved: {e}");
             // Claude rewrites this file often, and its changes must not be lost
@@ -410,7 +502,7 @@ impl Call<'_> {
         let old = if path.exists() { fs::read_to_string(&path).map_err(|_| "The fnox.toml in that folder can't be read.")? } else { String::new() };
         let refs: Vec<(&str, String)> = want.iter().map(|(f, k)| (f.name.as_str(), if k.field.is_empty() { k.item.clone() } else { format!("{}/{}", k.item, k.field) })).collect();
         let text = with_secrets(&old, &refs)?;
-        let mut u = Use { kind: "switch", target: path.display().to_string(), detail: "fnox".into(), entries: want.iter().map(|w| Entry { name: w.0.name.clone(), title: String::new() }).collect(), keys: want.iter().map(|w| w.1.clone()).collect(), ..Default::default() };
+        let mut u = Use { kind: "switch", target: path.display().to_string(), detail: "fnox".into(), entries: want.iter().map(|w| Entry { name: w.0.name.clone(), title: String::new(), ..Default::default() }).collect(), keys: want.iter().map(|w| w.1.clone()).collect(), ..Default::default() };
         self.replace(&mut u, want, || {
             if fs::read_to_string(&path).unwrap_or_default() != old { return Err("fnox.toml changed in the meantime, so nothing was done. Try again.".into()) }
             put(&path, &text)
@@ -445,6 +537,17 @@ fn with_secrets(old: &str, refs: &[(&str, String)]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_existing_item_is_suggested_only_when_it_fits() {
+        let h = |name: &str, shared| Have { name: name.into(), shared, ..Default::default() };
+        let long = "0123456789abcdef";
+        assert_eq!(suggest(&[], "RADARR_API_KEY (movies)", long), None);
+        assert_eq!(suggest(&[h("Bank", false), h("Agents", true)], "RADARR_API_KEY", "x"), Some(1));
+        assert_eq!(suggest(&[h("Bank", false), h("Radarr on the NAS", false)], "RADARR_API_KEY", "x"), Some(1));
+        assert_eq!(suggest(&[h("Something", false)], "RADARR_API_KEY", long), Some(0));
+        assert_eq!(suggest(&[h("Bank", false)], "DB_PASSWORD", "postgres"), None);
+        assert_eq!(suggest(&[h("Bank", false), h("Mail api key", false)], "DB_API_KEY", long), None);
+    }
 
     #[test]
     fn env_files_are_read_like_dotenv() {

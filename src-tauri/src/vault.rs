@@ -358,6 +358,16 @@ impl Item {
         }
     }
 
+    /// The field that holds exactly this, of an item agents could use.
+    pub fn holding(&self, value: &str) -> Option<&str> {
+        if !["login", "note"].contains(&self.kind) || self.reprompt || self.unseen || self.archived || self.deleted.is_some() { return None }
+        ["password", "notes"].into_iter().chain(self.fields.iter().filter(|f| f.kind < 2 && !f.name.is_empty()).map(|f| f.name.as_str())).find(|k| self.agent_value(k).is_ok_and(|x| x.as_str() == value))
+    }
+    /// Whether the notes have it somewhere among other text.
+    pub fn mentions(&self, value: &str) -> bool {
+        !self.reprompt && !self.unseen && !self.archived && self.deleted.is_none() && self.notes.contains(value)
+    }
+
     /// Why this item can't be copied to another vault, or with `keep` off, moved there.
     pub fn stuck(&self, keep: bool) -> Option<String> {
         if self.fixed.is_some() {

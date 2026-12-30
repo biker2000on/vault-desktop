@@ -47,7 +47,7 @@ const ROUNDS: u32 = 600_000;
 const KEEP_LOG: usize = 300;
 
 /// One value in a vault, and what it is called where it is going.
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Key {
     acc: String,
     item: String,
@@ -128,6 +128,8 @@ pub struct Prompt {
     keys: Vec<Key>,
     /// What an import would save, or the servers a switch would change.
     entries: Vec<keys::Entry>,
+    /// Vaults an import could not look through, because they are locked.
+    unchecked: Vec<String>,
 }
 #[derive(Default)]
 struct Now {
@@ -262,6 +264,7 @@ struct Use {
     click: bool,
     keys: Vec<Key>,
     entries: Vec<keys::Entry>,
+    unchecked: Vec<String>,
 }
 /// One connection from an agent.
 struct Call<'a> {
@@ -288,7 +291,7 @@ impl Call<'_> {
     }
     fn wait(&self, stage: &'static str, u: &Use, accounts: Vec<String>, raise: bool) -> Result<String> {
         let g = self.agents();
-        let p = Prompt { id: random(), stage, who: self.who.clone(), vm: self.vm.map(|v| v.name.clone()).unwrap_or_default(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, once: u.once, hello: !u.click, accounts, keys: u.keys.clone(), entries: u.entries.clone() };
+        let p = Prompt { id: random(), stage, who: self.who.clone(), vm: self.vm.map(|v| v.name.clone()).unwrap_or_default(), kind: u.kind, target: u.target.clone(), detail: u.detail.clone(), open: u.open, once: u.once, hello: !u.click, accounts, keys: u.keys.clone(), entries: u.entries.clone(), unchecked: u.unchecked.clone() };
         *g.now.lock().unwrap() = Now { prompt: Some(p.clone()), answer: None, cancelled: false };
         g.tell_window(Some(&p), raise);
         let end = Instant::now() + PATIENCE;

@@ -24,7 +24,7 @@ export interface PairSide { acc: string; kind: 'folder' | 'col'; place: string }
 type AgentUse = 'request' | 'connect' | 'run' | 'login' | 'import' | 'switch' | 'fnox' | 'browser'
 export interface AgentKey { acc: string; item: string; field: string; name: string }
 /** An agent that waits for a person: to unlock a vault, or to allow something. */
-export interface AgentPrompt { id: string; stage: 'unlock' | 'allow'; who: string; /** The virtual machine it comes from, or nothing. */ vm: string; kind: AgentUse; target: string; detail: string; open: boolean; once: boolean; /** Windows Hello confirms the answer. */ hello: boolean; accounts: string[]; keys: AgentKey[]; entries: { name: string; title: string }[] }
+export interface AgentPrompt { id: string; stage: 'unlock' | 'allow'; who: string; /** The virtual machine it comes from, or nothing. */ vm: string; kind: AgentUse; target: string; detail: string; open: boolean; once: boolean; /** Windows Hello confirms the answer. */ hello: boolean; accounts: string[]; keys: AgentKey[]; entries: { name: string; title: string; /** Items that hold the key already. */ have: { name: string; place: string; shared: boolean }[]; pick: number | null; notes: string[]; twin: string | null }[]; /** Locked vaults an import couldn't look through. */ unchecked: string[] }
 export interface AgentEvent { at: number; who: string; kind: AgentUse; target: string; keys: AgentKey[]; how: 'allowed' | 'rule' | 'quiet' | 'declined' }
 /** What agents may use: a place with all that's in it, or one item. */
 export interface AgentSide { acc: string; kind: 'folder' | 'col' | 'item'; place: string }
